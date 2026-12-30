@@ -9,6 +9,8 @@ How it fits together
     picks the best candidates that the budget allows, runs TradingAgents on each,
     and records the five-tier rating (Buy / Overweight / Hold / Underweight /
     Sell) with the debate and risk write-ups.
+  * Each analysis is enriched with live fundamentals, analyst consensus, news,
+    and insider activity from Tauric (free tier, 10K credits/day) or yfinance.
   * A rating becomes a paper trade by the rules in congress.paper: Buy invests
     $150, Overweight $100, at the next close; Sell and Underweight close the
     position, Hold does nothing; positions are closed after 20 trading days.
@@ -61,7 +63,7 @@ HARD_STOP = 0.95          # never plan to spend past 95% of the cap
 SAFETY = 1.25             # list prices can drift; pad every estimate
 MAX_RUN_USD = 0.60        # a single analysis is aborted past this
 DEFAULT_RUN_ESTIMATE = 0.35
-MAX_RUNS_PER_DAY = 3
+MAX_RUNS_PER_DAY = 5
 UNTRACKED_CALL_USD = 0.01  # an LLM call that reports no token usage is charged this flat amount
 # USD per 1M tokens (input, output). Models not listed are billed at the
 # expensive UNKNOWN_PRICE so a surprise model can only overstate spend.
@@ -249,7 +251,7 @@ def select_candidates(rows: list[dict], state: dict, data_date, held: set[str],
         if r.get("side") != "buy" or r.get("asset_class") != "Stock" or not r.get("ticker") or r.get("score") is None:
             continue
         first = (r.get("reasons") or [""])[0]
-        if first.startswith("Filed ") or first.startswith("Recent takeover"):
+        if first.startswith("Recent takeover"):
             continue
         if r["ticker"] in recent:
             continue
@@ -257,6 +259,146 @@ def select_candidates(rows: list[dict], state: dict, data_date, held: set[str],
             best[r["ticker"]] = r
     ranked = sorted(best.values(), key=lambda r: (prices.yf_symbol(r["ticker"]) in held, -r["score"]))
     return ranked[:limit]
+
+
+# ---- enrichment: live fundamental + news context ------------------------------------
+TAURIC_BASE = "https://api.tauric.ai/v1"
+
+
+def _tauric_get(path: str, params: dict | None = None) -> dict | list | None:
+    """One Tauric API call. Returns parsed JSON or None on any failure."""
+    import urllib.request, urllib.parse  # noqa: E401
+    key = os.environ.get("TAURIC_API_KEY")
+    if not key:
+        return None
+    url = f"{TAURIC_BASE}{path}"
+    if params:
+        url += "?" + urllib.parse.urlencode({k: v for k, v in params.items() if v is not None})
+    req = urllib.request.Request(url, headers={"Authorization": f"Bearer {key}", "Accept": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            return json.loads(resp.read())
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _fmt_financials(data: dict | list | None, label: str) -> str:
+    if not data:
+        return ""
+    rows = data.get("data") if isinstance(data, dict) else data
+    if not rows or not isinstance(rows, list):
+        return ""
+    lines = [f"\n{label}:"]
+    for item in rows[:4]:
+        period = item.get("period_end", item.get("fiscal_period", ""))
+        item_lines = item.get("lines") or []
+        if not item_lines:
+            continue
+        lines.append(f"  Period ending {period}:")
+        for entry in item_lines:
+            name = entry.get("line", "")
+            val = entry.get("value")
+            if name and val is not None:
+                if abs(val) >= 1e9:
+                    lines.append(f"    {name}: ${val/1e9:.1f}B")
+                elif abs(val) >= 1e6:
+                    lines.append(f"    {name}: ${val/1e6:.0f}M")
+                else:
+                    lines.append(f"    {name}: {val}")
+    return "\n".join(lines) if len(lines) > 1 else ""
+
+
+def fetch_fundamentals(symbol: str) -> str:
+    """Pull fundamentals, analyst data, news, and insider activity.
+    Tries Tauric API first (richer data, free tier), falls back to yfinance."""
+    parts = []
+
+    # --- Tauric path ---
+    profile = _tauric_get(f"/securities/{symbol}/profile")
+    if profile:
+        parts.append("--- Company Profile ---")
+        for k in ("name", "sector", "industry", "market_cap", "shares_outstanding", "description"):
+            v = profile.get(k)
+            if v:
+                parts.append(f"{k}: {v}" if k != "description" else f"{k}: {str(v)[:500]}")
+
+        analyst = _tauric_get(f"/securities/{symbol}/analyst")
+        if analyst:
+            parts.append("\n--- Analyst Consensus ---")
+            for k in ("recommendation", "target_low", "target_mean", "target_high",
+                       "trailing_eps", "forward_eps", "num_analysts"):
+                v = analyst.get(k)
+                if v is not None:
+                    parts.append(f"{k}: {v}")
+
+        inc = _tauric_get(f"/securities/{symbol}/financials", {"statement": "income_statement", "period_type": "quarterly", "limit": "4"})
+        parts.append(_fmt_financials(inc, "Income Statement (recent quarters)"))
+
+        bs = _tauric_get(f"/securities/{symbol}/financials", {"statement": "balance_sheet", "period_type": "quarterly", "limit": "1"})
+        parts.append(_fmt_financials(bs, "Balance Sheet (latest)"))
+
+        news = _tauric_get("/news", {"instrument": symbol, "limit": "10"})
+        if isinstance(news, dict):
+            news = news.get("data") or news.get("articles") or news.get("results")
+        if news:
+            parts.append("\n--- Recent News ---")
+            for a in (news if isinstance(news, list) else [])[:10]:
+                title = a.get("title", "")
+                sentiment = a.get("sentiment", "")
+                parts.append(f"- {title}" + (f" [{sentiment}]" if sentiment else ""))
+
+        insiders_resp = _tauric_get(f"/securities/{symbol}/insider-transactions", {"limit": "10"})
+        if isinstance(insiders_resp, dict) and insiders_resp.get("data"):
+            # Only show actual buys/sells (P=purchase, S=sale), skip tax withholdings (F) and grants (A)
+            trades = [tx for tx in insiders_resp["data"] if tx.get("code") in ("P", "S")]
+            if trades:
+                parts.append("\n--- Recent Insider Trades (buys/sells only) ---")
+                for tx in trades[:8]:
+                    direction = "BOUGHT" if tx.get("acquired_disposed") == "A" else "SOLD"
+                    parts.append(f"- {direction} {tx.get('shares', '?')} shares @ ${tx.get('price', '?')} ({tx.get('transaction_date', '')})")
+
+        inst_resp = _tauric_get(f"/securities/{symbol}/institutional-holders", {"limit": "5"})
+        if isinstance(inst_resp, dict) and inst_resp.get("data"):
+            total_inst_shares = sum(h.get("shares", 0) for h in inst_resp["data"])
+            if total_inst_shares:
+                parts.append(f"\n--- Top 5 Institutional Holders (total: {total_inst_shares:,.0f} shares) ---")
+
+    # --- yfinance fallback ---
+    if not parts:
+        try:
+            import yfinance as yf
+            t = yf.Ticker(symbol)
+            info = t.info or {}
+            fields = {
+                "sector": info.get("sector"), "industry": info.get("industry"),
+                "marketCap": info.get("marketCap"), "currentPrice": info.get("currentPrice"),
+                "trailingPE": info.get("trailingPE"), "forwardPE": info.get("forwardPE"),
+                "trailingEps": info.get("trailingEps"), "forwardEps": info.get("forwardEps"),
+                "revenueGrowth": info.get("revenueGrowth"), "earningsGrowth": info.get("earningsGrowth"),
+                "profitMargins": info.get("profitMargins"), "returnOnEquity": info.get("returnOnEquity"),
+                "debtToEquity": info.get("debtToEquity"), "freeCashflow": info.get("freeCashflow"),
+                "beta": info.get("beta"), "dividendYield": info.get("dividendYield"),
+                "52wHigh": info.get("fiftyTwoWeekHigh"), "52wLow": info.get("fiftyTwoWeekLow"),
+                "targetMeanPrice": info.get("targetMeanPrice"),
+                "analystRec": info.get("recommendationKey"),
+                "numAnalysts": info.get("numberOfAnalystOpinions"),
+                "shortFloat": info.get("shortPercentOfFloat"),
+                "insiderHeld": info.get("heldPercentInsiders"),
+                "instHeld": info.get("heldPercentInstitutions"),
+            }
+            parts = [f"{k}: {v}" for k, v in fields.items() if v is not None]
+            news = t.news or []
+            headlines = []
+            for n in news[:8]:
+                title = (n.get("content") or n).get("title") if isinstance(n, dict) else None
+                if title:
+                    headlines.append(title)
+            if headlines:
+                parts.append("\nRecent headlines:\n" + "\n".join(f"- {h}" for h in headlines))
+        except Exception:  # noqa: BLE001
+            pass
+
+    return "\n".join(p for p in parts if p)
 
 
 # ---- running TradingAgents ---------------------------------------------------------
@@ -319,9 +461,17 @@ def analyze(row: dict, data_date, account: dict | None, max_usd: float = MAX_RUN
                 "results_dir": str(work / "logs"), "data_cache_dir": str(work / "cache"),
                 "memory_log_path": str(work / "memory" / "trading_memory.md")})
     guard = BudgetGuard(max_usd, fallback_model=MODELS["deep"])
+    fundamentals = fetch_fundamentals(symbol)
     t0, err, fs, rating = time.time(), None, {}, "REVIEW"
     try:
         ta = TradingAgentsGraph(debug=False, config=cfg, callbacks=[guard])
+        if fundamentals:
+            _orig_create = ta.create_run_state
+            def _enriched_create(*a, **kw):
+                st = _orig_create(*a, **kw)
+                st["instrument_context"] = (st.get("instrument_context") or "") + f"\n\n--- Live Fundamentals (yfinance) ---\n{fundamentals}"
+                return st
+            ta.create_run_state = _enriched_create
         fs, rating = ta.propagate(symbol, date, portfolio=portfolio_context(account))
     except BudgetExceeded as e:
         err = str(e)

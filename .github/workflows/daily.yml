@@ -32,7 +32,7 @@ jobs:
         # TradingAgents is pinned to a reviewed commit so an upstream change can't alter the job unannounced.
         run: |
           pip install -e . pandas numpy statsmodels scipy yfinance matplotlib requests beautifulsoup4 lxml pdfplumber pyarrow cryptography
-          pip install "git+https://github.com/TauricResearch/TradingAgents.git@1394a3f72aa4393e1a98f51b382434c4b4c2d972"
+          pip install "git+https://github.com/TauricResearch/TradingAgents.git@v0.7.1"
 
       - name: Restore filing and price caches
         uses: actions/cache/restore@v4
@@ -69,6 +69,7 @@ jobs:
       - name: Update data, picks and the agent desk
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          TAURIC_API_KEY: ${{ secrets.TAURIC_API_KEY }}
           FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
         run: python -u -m congress.daily
 

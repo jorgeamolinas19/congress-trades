@@ -85,14 +85,15 @@ def row(ticker, score, rec="watch", reason="", member="A B", fd="2026-10-01"):
             "member_id": "a-b", "filing_date": fd, "reasons": [reason]}
 
 
-def test_candidates_skip_late_filings_takeovers_and_recently_analyzed_and_rank_by_score():
+def test_candidates_skip_takeovers_and_recently_analyzed_and_rank_by_score():
     s = new_state()
     s["decisions"] = [{"ticker": "OLD", "data_date": "2026-10-03", "id": "OLD:2026-10-03"}]
     rows = [row("AAA", 0.50), row("BBB", 0.60), row("LATE", 0.9, "dont_buy", "Filed 90 days after the trade."),
             row("DEAL", 0.9, "dont_buy", "Recent takeover or merger headline"), row("OLD", 0.99),
             row("AAA", 0.55), {**row("SELL", 0.9), "side": "sell"}, {"ticker": "NOSCORE", "side": "buy", "asset_class": "Stock"}]
     out = select_candidates(rows, s, "2026-10-06", held=set())
-    assert [r["ticker"] for r in out] == ["BBB", "AAA"] and out[1]["score"] == 0.55
+    # Late filings are allowed now (delay is in the score); takeovers and cooldown still filtered
+    assert [r["ticker"] for r in out] == ["LATE", "BBB", "AAA"] and out[2]["score"] == 0.55
 
 
 def test_held_tickers_go_last():

@@ -132,6 +132,8 @@ def _auc(score: np.ndarray, y: np.ndarray) -> float:
 
 
 def fit(X: pd.DataFrame, y: pd.Series):
+    mask = X.isna().any(axis=1) | np.isinf(X).any(axis=1)
+    X, y = X[~mask], y[~mask]
     mu, sd = X.mean(), X.std(ddof=0).replace(0, 1)
     model = sm.Logit(y.astype(float), sm.add_constant((X - mu) / sd)).fit(disp=0)
     predict = lambda Z: model.predict(sm.add_constant((Z[X.columns] - mu) / sd, has_constant="add"))  # noqa: E731
@@ -140,8 +142,9 @@ def fit(X: pd.DataFrame, y: pd.Series):
 
 def backtest(data: pd.DataFrame) -> dict:
     """Fit before TRAIN_END, test from TEST_START; report what a 'Buy' rule did."""
-    train = data[(data.entry_date < TRAIN_END) & data.excess_6m.notna()]
-    test = data[(data.entry_date >= TEST_START) & (data.entry_date < TEST_END) & data.excess_6m.notna()]
+    complete = data[data[FEATURES].notna().all(axis=1)]
+    train = complete[(complete.entry_date < TRAIN_END) & complete.excess_6m.notna()]
+    test = complete[(complete.entry_date >= TEST_START) & (complete.entry_date < TEST_END) & complete.excess_6m.notna()]
     model, predict = fit(train[FEATURES], train.excess_6m > 0)
     cut = float(np.quantile(predict(train), 1 - TOP_SHARE))
     p_test = predict(test)
