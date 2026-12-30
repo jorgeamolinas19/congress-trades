@@ -5,7 +5,7 @@
     <header class="sticky top-0 z-20 border-b border-outline-gray-2 bg-surface-base/95 backdrop-blur">
       <div class="mx-auto max-w-6xl px-4">
         <div class="h-14 flex items-center gap-3">
-          <router-link to="/" class="flex items-center gap-2 font-semibold text-ink-gray-9 shrink-0" aria-label="Congress Trades Tracker home">
+          <router-link to="/" class="flex items-center gap-2 font-semibold text-ink-gray-9 shrink-0" aria-label="Home">
             <img src="/favicon.svg" alt="" class="h-6 w-6" />
             <span class="font-mono tracking-tight hidden lg:inline">CONGRESS<span class="text-ink-green-6">/</span>TRADES</span>
             <span class="font-mono tracking-tight lg:hidden">C<span class="text-ink-green-6">/</span>T</span>
@@ -16,9 +16,6 @@
           </nav>
 
           <MemberSearch class="ml-auto hidden lg:block lg:w-44 xl:w-64" />
-
-          <router-link to="/picks" class="nav-link hidden lg:inline-flex" :class="{ active: route.name === 'picks' }">Picks</router-link>
-          <router-link to="/agents" class="nav-link hidden lg:inline-flex" :class="{ active: route.name === 'agents' }">Agents</router-link>
 
           <Button variant="ghost" class="ml-auto lg:ml-0" :tooltip="theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'"
             :aria-label="theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'" @click="toggle">
@@ -31,8 +28,6 @@
           <MemberSearch class="w-full" :show-hint="false" />
           <nav class="flex gap-0.5 overflow-x-auto -mx-4 px-4 pb-1" aria-label="Main">
             <router-link v-for="l in links" :key="l.to" :to="l.to" class="nav-link whitespace-nowrap" :class="{ active: isActive(l) }">{{ l.label }}</router-link>
-            <router-link to="/picks" class="nav-link whitespace-nowrap" :class="{ active: route.name === 'picks' }">Picks</router-link>
-            <router-link to="/agents" class="nav-link whitespace-nowrap" :class="{ active: route.name === 'agents' }">Agents</router-link>
           </nav>
         </div>
       </div>
@@ -46,19 +41,19 @@
     <footer class="border-t border-outline-gray-2 text-sm text-ink-gray-5">
       <div class="mx-auto max-w-6xl px-4 py-6 grid gap-4 md:grid-cols-3">
         <div>
-          <div class="font-medium text-ink-gray-7">Congress Trades Tracker</div>
-          <p class="mt-1">Every disclosed stock trade by members of Congress since 2014, measured against the market.</p>
-          <p v-if="dataThrough" class="mt-1">Filings through {{ date(dataThrough) }}. Updated daily before the US market opens.</p>
+          <div class="font-medium text-ink-gray-7">Congress Trades</div>
+          <p class="mt-1">AI-powered analysis of congressional stock trades. Statistical model + multi-agent desk, paper-traded daily.</p>
+          <p v-if="dataThrough" class="mt-1">Data through {{ date(dataThrough) }}. Updated daily at 07:30 ET.</p>
         </div>
         <div>
           <div class="font-medium text-ink-gray-7">Sources</div>
-          <p class="mt-1">House Clerk and Senate eFD periodic transaction reports, yfinance prices, Ken French factor data.</p>
-          <a class="underline hover:text-ink-gray-8" href="https://github.com/jorgeamolinas19/congress-trades" target="_blank" rel="noopener">Code and methodology on GitHub</a>
+          <p class="mt-1">House Clerk &amp; Senate eFD filings, yfinance prices, Tauric fundamentals, Ken French factors.</p>
+          <a class="underline hover:text-ink-gray-8" href="https://github.com/jorgeamolinas19/congress-trades" target="_blank" rel="noopener">Code on GitHub</a>
         </div>
         <div>
-          <div class="font-medium text-ink-gray-7">Please note</div>
-          <p class="mt-1">Historical patterns in public disclosure data. Not investment advice.</p>
-          <p class="mt-1">Press <kbd class="rounded-2 border border-outline-gray-2 px-1 text-xs">/</kbd> to search members from any page.</p>
+          <div class="font-medium text-ink-gray-7">Disclaimer</div>
+          <p class="mt-1">Historical patterns in public data. Not investment advice. Paper trading only until edge is proven.</p>
+          <p class="mt-1">Press <kbd class="rounded-2 border border-outline-gray-2 px-1 text-xs">/</kbd> to search members.</p>
         </div>
       </div>
     </footer>
@@ -78,10 +73,11 @@ import { date } from './lib/format'
 const { theme, toggle } = useTheme()
 const route = useRoute()
 const links = [
-  { to: '/', label: 'Overview', names: ['overview'] },
+  { to: '/', label: 'Dashboard', names: ['overview'] },
+  { to: '/picks', label: 'Signals', names: ['picks'] },
+  { to: '/agents', label: 'Agent desk', names: ['agents'] },
   { to: '/members', label: 'Members', names: ['members', 'member'] },
-  { to: '/trades', label: 'Latest trades', names: ['trades'] },
-  { to: '/other', label: 'Options & more', names: ['other'] },
+  { to: '/trades', label: 'Trades', names: ['trades'] },
 ]
 const isActive = (l) => l.names.includes(route.name)
 const dataThrough = ref(null)

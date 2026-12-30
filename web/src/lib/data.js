@@ -16,3 +16,15 @@ export const getSummary = () => load('summary.json')
 export const getMembers = () => load('members.json')
 export const getOther = () => load('other.json')
 export const getMember = (id) => load(`members/${encodeURIComponent(id)}.json`)
+
+function loadPicks(path) {
+  if (!cache.has(path)) {
+    cache.set(path, fetch(`/picks/${path}`, { cache: 'no-store' }).then((r) => {
+      if (!r.ok) throw new Error(`Could not load ${path} (${r.status})`)
+      return r.json()
+    }).catch((e) => { cache.delete(path); throw e }))
+  }
+  return cache.get(path)
+}
+export const getRecs = () => loadPicks('recs.json')
+export const getAgents = () => loadPicks('agents.json')

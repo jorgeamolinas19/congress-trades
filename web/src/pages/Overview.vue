@@ -1,155 +1,214 @@
 <template>
   <ErrorState v-if="error" :message="error" />
-  <div v-else-if="!s" class="space-y-8" aria-busy="true">
-    <div class="space-y-3 max-w-3xl"><Skeleton class="h-8 w-3/4 rounded-2" /><Skeleton class="h-4 w-full rounded-2" /><Skeleton class="h-4 w-5/6 rounded-2" /></div>
+  <div v-else-if="!loaded" class="space-y-6" aria-busy="true">
     <div class="grid grid-cols-2 lg:grid-cols-4 gap-3"><Skeleton v-for="i in 4" :key="i" class="h-24 rounded-lg" /></div>
     <Skeleton class="h-80 rounded-lg" />
+    <div class="grid lg:grid-cols-2 gap-6"><Skeleton class="h-64 rounded-lg" /><Skeleton class="h-64 rounded-lg" /></div>
   </div>
-  <div v-else class="space-y-12">
-    <!-- Hero: the answer, then the three things a visitor can do. -->
+  <div v-else class="space-y-8">
+
+    <!-- Portfolio overview tiles -->
     <section>
-      <div class="eyebrow text-ink-gray-5">
-        {{ num(s.study.sample.n_trades) }} disclosed stock trades · {{ s.study.sample.n_members }} members · 2014 to {{ s.data_through.slice(0, 4) }}
-      </div>
-      <h1 class="mt-2 text-3xl md:text-4xl font-semibold tracking-tight text-ink-gray-9 max-w-3xl">Do members of Congress beat the market?</h1>
-      <div class="mt-4 flex flex-wrap items-baseline gap-x-6 gap-y-2 font-mono">
-        <div><span class="text-4xl md:text-5xl font-semibold text-ink-gray-9 num">{{ pct(filing.ann_return) }}</span><span class="ml-2 text-sm text-ink-gray-5 uppercase tracking-wider">/ yr copying Congress</span></div>
-        <div><span class="text-4xl md:text-5xl font-semibold text-ink-gray-6 num">{{ pct(spy.ann_return) }}</span><span class="ml-2 text-sm text-ink-gray-5 uppercase tracking-wider">/ yr S&amp;P 500</span></div>
-      </div>
-      <p class="mt-3 text-lg text-ink-gray-7 leading-relaxed max-w-3xl">
-        Not on average, and not in a way you could copy. Buying what Congress buys, the day it is disclosed, would have
-        returned <strong class="text-ink-gray-9">{{ pct(filing.ann_return) }} a year</strong> against
-        {{ pct(spy.ann_return) }} for the S&amp;P 500, with no statistically meaningful edge after adjusting for risk.
-        But averages hide a lot. Look up any member, see what was just disclosed, or size a copy trade to your own risk.
+      <h1 class="text-2xl font-semibold text-ink-gray-9 tracking-tight">Dashboard</h1>
+      <p class="mt-1 text-sm text-ink-gray-5">
+        Updated {{ s?.data_through ? date(s.data_through) : '—' }} · next run 07:30 ET
       </p>
-      <div class="mt-6 grid sm:grid-cols-3 gap-3">
-        <router-link v-for="c in ctas" :key="c.to" :to="c.to"
-          class="group rounded-lg border border-outline-gray-2 p-4 hover:border-outline-gray-4 hover:bg-surface-gray-1 transition-colors">
-          <div class="eyebrow text-ink-green-6" aria-hidden="true">{{ c.icon }}</div>
-          <div class="mt-2 font-semibold text-ink-gray-9 group-hover:underline">{{ c.title }}</div>
-          <div class="mt-1 text-sm text-ink-gray-6">{{ c.sub }}</div>
-        </router-link>
+      <div class="mt-4 grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <StatTile v-if="ag" label="Agent desk" :value="ag.accounts?.agents?.value ? usd(ag.accounts.agents.value) : '—'"
+          :sub="ag.accounts?.agents ? `${signedPct(ag.accounts.agents.return)} · ${ag.accounts.agents.n_closed} closed` : 'No data yet'"
+          :value-class="ag.accounts?.agents ? excessClass(ag.accounts.agents.return) : 'text-ink-gray-5'" />
+        <StatTile v-else label="Agent desk" value="—" sub="Loading..." />
+
+        <StatTile v-if="ag" label="Stat picks" :value="ag.accounts?.stats?.value ? usd(ag.accounts.stats.value) : '—'"
+          :sub="ag.accounts?.stats ? `${signedPct(ag.accounts.stats.return)} · ${ag.accounts.stats.n_closed} closed` : '—'"
+          :value-class="ag.accounts?.stats ? excessClass(ag.accounts.stats.return) : 'text-ink-gray-5'" />
+        <StatTile v-else label="Stat picks" value="—" sub="Loading..." />
+
+        <StatTile v-if="ag" label="SPY benchmark" :value="ag.accounts?.spy?.value ? usd(ag.accounts.spy.value) : '—'"
+          :sub="ag.accounts?.spy ? signedPct(ag.accounts.spy.return) : '—'" />
+        <StatTile v-else label="SPY benchmark" value="—" />
+
+        <StatTile label="Active signals"
+          :value="`${nBuys + nWatches}`"
+          :sub="`${nBuys} buy · ${nWatches} watch`"
+          value-class="text-ink-green-6" />
       </div>
     </section>
 
-    <section>
-      <h2 class="text-xl font-semibold text-ink-gray-9">The headline numbers</h2>
-      <p class="mt-1 text-sm text-ink-gray-5">Every disclosed purchase held six months, equal-weighted, {{ s.study.window.start.slice(0, 4) }}–{{ s.study.window.end.slice(0, 4) }}. Alpha is what's left after the Fama-French 5 + momentum factors.</p>
-      <div class="mt-3 grid grid-cols-2 lg:grid-cols-5 gap-3">
-        <StatTile label="Copying at disclosure" :value="`${pct(filing.ann_return)} / yr`"
-          :sub="`Alpha ${signedPct(filingReg.alpha_ann)} (t = ${tstat(filingReg.alpha_t)}): not distinguishable from zero`" />
-        <StatTile label="Members' own timing" :value="`${pct(trade.ann_return)} / yr`"
-          :sub="`Alpha ${signedPct(tradeReg.alpha_ann)} (t = ${tstat(tradeReg.alpha_t)}): no edge even before disclosure`" />
-        <StatTile v-if="net" label="After trading costs" :value="`${pct(net.ann_return)} / yr`"
-          :sub="`${s.study.costs.cost_bps_per_dollar_traded} bps per dollar traded, ${s.study.costs.ann_dollars_traded_per_dollar.toFixed(1)}x turnover a year`" />
-        <StatTile label="S&P 500 (SPY)" :value="`${pct(spy.ann_return)} / yr`" sub="The benchmark over the same days" />
-        <StatTile label="Median disclosure delay" :value="`${s.study.sample.median_delay_days} days`"
-          :sub="`${pct(s.study.sample.pct_filed_late_over_45d, 0)} filed after the 45-day deadline`" />
-      </div>
-      <CoverageNote class="mt-3 max-w-3xl" />
+    <!-- Equity chart -->
+    <section v-if="chart.dates.length > 1" class="rounded-lg border border-outline-gray-2 p-4">
+      <GrowthChart title="Paper portfolios: $1,000 each" unit="usd" :y-min="chart.yMin"
+        :subtitle="`Trades fill at next close with slippage. Prices through ${ag ? date(ag.data_date) : '—'}.`"
+        :dates="chart.dates" :series="chart.series" />
     </section>
 
-    <section class="rounded-lg border border-outline-gray-2 p-4">
-      <GrowthChart title="Growth of $1" :subtitle="`Every disclosed purchase held 6 months, ${s.study.window.start} to ${s.study.window.end}`"
-        :dates="s.growth.dates" :series="[
-          { label: 'Members\' timing', color: 'trade', values: s.growth.trade },
-          { label: 'Copying at disclosure', color: 'filing', values: s.growth.filing },
-          { label: 'SPY', color: 'spy', values: s.growth.spy },
-        ]" />
-    </section>
+    <!-- Two-column: Actionable signals + Recent agent decisions -->
+    <div class="grid lg:grid-cols-2 gap-6">
 
-    <section>
-      <h2 class="text-xl font-semibold text-ink-gray-9">Member by member</h2>
-      <p class="mt-2 text-ink-gray-7 max-w-3xl leading-relaxed">
-        {{ s.members_with_verdict }} members made enough stock purchases to judge. On their own timing,
-        <strong class="text-ink-gray-9">{{ vc.beat + vc.beat_significant }} beat SPY and {{ vc.lagged + vc.lagged_significant }} trailed it</strong>,
-        about the split a coin flip gives. {{ s.significant_unadjusted.trade }} look "statistically significant" alone, but roughly
-        {{ s.expected_by_chance }} would by luck at that threshold. After correcting for testing {{ s.members_with_verdict }} members at once,
-        <strong class="text-ink-gray-9">{{ vc.beat_significant }} beat the market by more than luck explains</strong>.
-      </p>
-      <div class="mt-4 grid sm:grid-cols-2 gap-3">
-        <div class="rounded-lg border border-outline-gray-2 p-4">
-          <div class="text-sm font-medium text-ink-gray-8">Biggest outperformers (own timing)</div>
-          <MiniBoard :members="top" class="mt-2" />
+      <!-- Today's signals -->
+      <section class="rounded-lg border border-outline-gray-2 p-4">
+        <div class="flex items-center justify-between">
+          <h2 class="text-lg font-semibold text-ink-gray-9">Actionable signals</h2>
+          <router-link to="/picks" class="text-sm text-ink-blue-link hover:underline">All picks →</router-link>
         </div>
-        <div class="rounded-lg border border-outline-gray-2 p-4">
-          <div class="text-sm font-medium text-ink-gray-8">Biggest underperformers (own timing)</div>
-          <MiniBoard :members="bottom" class="mt-2" />
+        <div v-if="!recs" class="mt-4 text-sm text-ink-gray-5">Loading picks...</div>
+        <div v-else-if="!buys.length && !watches.length" class="mt-4 text-sm text-ink-gray-5">No actionable signals right now.</div>
+        <ul v-else class="mt-3 divide-y divide-outline-gray-1">
+          <li v-for="r in [...buys, ...watches].slice(0, 10)" :key="r.ticker + r.member + r.tx_date"
+            class="py-2.5 flex items-center gap-3">
+            <Badge :theme="r.rec === 'buy' ? 'green' : 'blue'" :variant="r.rec === 'buy' ? 'solid' : 'subtle'"
+              :label="r.rec === 'buy' ? 'BUY' : 'WATCH'" size="sm" />
+            <span class="font-semibold text-ink-gray-9 w-16 shrink-0">{{ r.ticker }}</span>
+            <span class="text-sm text-ink-gray-6 truncate">{{ r.member }}</span>
+            <span class="ml-auto text-sm text-ink-gray-5 whitespace-nowrap font-mono">{{ r.amount_raw }}</span>
+          </li>
+        </ul>
+        <div v-if="buys.length + watches.length > 10" class="mt-2 text-sm text-ink-gray-5">
+          + {{ buys.length + watches.length - 10 }} more signals
         </div>
+      </section>
+
+      <!-- Recent agent decisions -->
+      <section class="rounded-lg border border-outline-gray-2 p-4">
+        <div class="flex items-center justify-between">
+          <h2 class="text-lg font-semibold text-ink-gray-9">Agent decisions</h2>
+          <router-link to="/agents" class="text-sm text-ink-blue-link hover:underline">Full desk →</router-link>
+        </div>
+        <div v-if="!ag" class="mt-4 text-sm text-ink-gray-5">Loading...</div>
+        <div v-else-if="!decisions.length" class="mt-4 text-sm text-ink-gray-5">No decisions yet.</div>
+        <ul v-else class="mt-3 divide-y divide-outline-gray-1">
+          <li v-for="d in decisions.slice(0, 8)" :key="d.id" class="py-2.5 flex items-center gap-3">
+            <Badge :theme="ratingTheme(d.rating)" :variant="d.rating === 'BUY' ? 'solid' : 'subtle'"
+              :label="d.rating" size="sm" />
+            <span class="font-semibold text-ink-gray-9 w-16 shrink-0">{{ d.ticker }}</span>
+            <span class="text-sm text-ink-gray-6 truncate">{{ d.member }}</span>
+            <span class="ml-auto text-sm text-ink-gray-5 whitespace-nowrap">{{ d.age_days === 0 ? 'today' : `${d.age_days}d ago` }}</span>
+          </li>
+        </ul>
+      </section>
+    </div>
+
+    <!-- Budget + Edge tracker row -->
+    <div v-if="ag" class="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
+      <StatTile v-if="ag.budget" label="LLM budget (this month)"
+        :value="`${usd(ag.budget.spent)} / ${usd(ag.budget.cap)}`"
+        :sub="`${ag.budget.runs} analyses · ~${usd(ag.budget.est_run)} each`" />
+      <StatTile v-if="edge" label="Edge tracker"
+        :value="signedPct(edge.mean_pnl_pct)"
+        :sub="`${edge.n} closed · ${pct(edge.win_rate, 0)} win rate · t=${edge.t_stat?.toFixed(2) || '—'}`"
+        :value-class="excessClass(edge.mean_pnl_pct)" />
+      <StatTile v-if="ag.lessons != null" label="Lessons learned"
+        :value="`${ag.lessons}`"
+        sub="Outcome-based feedback for agents" />
+    </div>
+
+    <!-- Congress quick stats -->
+    <section v-if="s">
+      <div class="flex items-center justify-between">
+        <h2 class="text-lg font-semibold text-ink-gray-9">Congressional trading</h2>
+        <router-link to="/members" class="text-sm text-ink-blue-link hover:underline">All members →</router-link>
       </div>
-      <div class="mt-3 flex flex-wrap gap-2">
-        <Button route="/members" label="See all members →" />
-        <Button variant="ghost" route="/members?view=filing" label="Rank by what a copier earned" />
+      <div class="mt-3 grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <StatTile label="Copy return" :value="`${pct(filing.ann_return)} / yr`"
+          :sub="`Alpha ${signedPct(filingReg.alpha_ann)} (t=${tstat(filingReg.alpha_t)})`" />
+        <StatTile label="S&P 500" :value="`${pct(spy.ann_return)} / yr`" sub="Same period benchmark" />
+        <StatTile label="Members tracked" :value="num(s.study.sample.n_members)" :sub="`${num(s.study.sample.n_trades)} stock trades since 2014`" />
+        <StatTile label="Median delay" :value="`${s.study.sample.median_delay_days}d`"
+          :sub="`${pct(s.study.sample.pct_filed_late_over_45d, 0)} filed late`" />
       </div>
     </section>
 
-    <section class="grid lg:grid-cols-2 gap-8">
-      <div>
-        <h2 class="text-xl font-semibold text-ink-gray-9">Most-bought stocks, last 12 months</h2>
-        <p class="text-sm text-ink-gray-5 mt-1">Ranked by how many different members bought.</p>
-        <table class="mt-3 w-full text-base">
-          <thead><tr class="text-left text-sm text-ink-gray-5 border-b border-outline-gray-2">
-            <th class="py-2 font-normal">Ticker</th><th class="py-2 font-normal">Company</th>
-            <th class="py-2 font-normal text-right">Members</th><th class="py-2 font-normal text-right">Buys</th></tr></thead>
+    <!-- Most-bought + latest disclosures -->
+    <div class="grid lg:grid-cols-2 gap-6">
+      <section v-if="s">
+        <h3 class="text-base font-semibold text-ink-gray-8">Most bought (12 months)</h3>
+        <table class="mt-2 w-full text-sm">
+          <thead><tr class="text-left text-xs text-ink-gray-5 border-b border-outline-gray-2">
+            <th class="py-1.5 font-normal">Ticker</th><th class="py-1.5 font-normal">Company</th>
+            <th class="py-1.5 font-normal text-right">Members</th></tr></thead>
           <tbody>
-            <tr v-for="t in s.most_bought.slice(0, 12)" :key="t.ticker" class="border-b border-outline-gray-1">
-              <td class="py-2 font-medium">{{ t.ticker }}</td>
-              <td class="py-2 text-ink-gray-6 truncate max-w-[14rem]">{{ t.name }}</td>
-              <td class="py-2 text-right num">{{ t.members }}</td><td class="py-2 text-right num">{{ t.n }}</td>
+            <tr v-for="t in s.most_bought.slice(0, 8)" :key="t.ticker" class="border-b border-outline-gray-1">
+              <td class="py-1.5 font-medium">{{ t.ticker }}</td>
+              <td class="py-1.5 text-ink-gray-6 truncate max-w-[12rem]">{{ t.name }}</td>
+              <td class="py-1.5 text-right num">{{ t.members }}</td>
             </tr>
           </tbody>
         </table>
-      </div>
-      <div>
-        <h2 class="text-xl font-semibold text-ink-gray-9">Latest disclosures</h2>
-        <p class="text-sm text-ink-gray-5 mt-1">Filings received through {{ date(s.data_through) }}.</p>
-        <ul class="mt-3 divide-y divide-outline-gray-1">
-          <li v-for="(t, i) in s.recent.slice(0, 10)" :key="i" class="py-2 flex items-center gap-3 text-base">
-            <Badge :theme="t.side === 'buy' ? 'blue' : 'gray'" :label="t.side === 'buy' ? 'Buy' : 'Sell'" />
-            <span class="font-medium w-14 shrink-0">{{ t.ticker }}</span>
-            <router-link :to="`/members/${t.member_id}`" class="truncate text-ink-gray-7 hover:underline">{{ t.member }}</router-link>
-            <span class="ml-auto text-sm text-ink-gray-5 whitespace-nowrap">{{ t.amount_raw }}</span>
+      </section>
+      <section v-if="s">
+        <h3 class="text-base font-semibold text-ink-gray-8">Latest disclosures</h3>
+        <ul class="mt-2 divide-y divide-outline-gray-1">
+          <li v-for="(t, i) in (s.recent || []).slice(0, 8)" :key="i" class="py-1.5 flex items-center gap-2 text-sm">
+            <span :class="t.side === 'buy' ? 'text-ink-green-6' : 'text-ink-red-6'" class="text-xs font-mono">{{ t.side === 'buy' ? '▲' : '▼' }}</span>
+            <span class="font-medium w-12 shrink-0">{{ t.ticker }}</span>
+            <router-link :to="`/members/${t.member_id}`" class="truncate text-ink-gray-6 hover:underline">{{ t.member }}</router-link>
+            <span class="ml-auto text-xs text-ink-gray-5 whitespace-nowrap">{{ t.amount_raw }}</span>
           </li>
         </ul>
-        <div class="mt-3"><Button route="/trades" label="All recent trades →" /></div>
-      </div>
-    </section>
+        <div class="mt-2"><router-link to="/trades" class="text-sm text-ink-blue-link hover:underline">All trades →</router-link></div>
+      </section>
+    </div>
   </div>
 </template>
 
 <script setup>
 import { computed, onMounted, ref } from 'vue'
-import { Badge, Button, Skeleton } from 'frappe-ui'
+import { Badge, Skeleton } from 'frappe-ui'
 import StatTile from '../components/StatTile.vue'
 import GrowthChart from '../components/GrowthChart.vue'
-import MiniBoard from '../components/MiniBoard.vue'
-import CoverageNote from '../components/CoverageNote.vue'
 import ErrorState from '../components/ErrorState.vue'
-import { getMembers, getSummary } from '../lib/data'
-import { date, num, pct, signedPct, tstat } from '../lib/format'
+import { getAgents, getRecs, getSummary } from '../lib/data'
+import { date, excessClass, num, pct, signedPct, tstat, usd } from '../lib/format'
 
 const s = ref(null)
-const members = ref([])
+const recs = ref(null)
+const ag = ref(null)
 const error = ref('')
+const loaded = ref(false)
+
 onMounted(async () => {
-  try { [s.value, members.value] = await Promise.all([getSummary(), getMembers()]) } catch (e) { error.value = e.message }
+  try {
+    const results = await Promise.allSettled([getSummary(), getRecs(), getAgents()])
+    if (results[0].status === 'fulfilled') s.value = results[0].value
+    if (results[1].status === 'fulfilled') recs.value = results[1].value
+    if (results[2].status === 'fulfilled') ag.value = results[2].value
+    if (!s.value && !recs.value && !ag.value) throw new Error('Could not load any data')
+    loaded.value = true
+  } catch (e) { error.value = e.message }
 })
 
-const ctas = [
-  { to: '/members', icon: '01 / MEMBERS', title: 'Look up a member', sub: 'Did their picks beat the market? Could you have profited by copying them?' },
-  { to: '/trades', icon: '02 / TAPE', title: 'See the latest trades', sub: 'What was just disclosed, and the most to put in at your risk level.' },
-  { to: '/other', icon: '03 / DERIVATIVES', title: 'Options, bonds & funds', sub: 'Everything that isn\'t common stock, including the famous options trades.' },
-]
-const trade = computed(() => s.value.study.summary.trade_date)
-const filing = computed(() => s.value.study.summary.filing_date)
-const net = computed(() => s.value.study.summary.filing_date_net)
-const spy = computed(() => s.value.study.summary.spy)
-const reg = (p) => s.value.study.regressions.find((r) => r.portfolio === p)
-const tradeReg = computed(() => reg('trade_date'))
+// Picks
+const buys = computed(() => (recs.value?.rows || []).filter((r) => r.rec === 'buy'))
+const watches = computed(() => (recs.value?.rows || []).filter((r) => r.rec === 'watch'))
+const nBuys = computed(() => buys.value.length)
+const nWatches = computed(() => watches.value.length)
+
+// Agent decisions
+const decisions = computed(() => (ag.value?.decisions || []).slice(0, 8))
+const edge = computed(() => ag.value?.accounts?.agents?.edge)
+
+const ratingTheme = (r) => ({ BUY: 'green', SELL: 'red', HOLD: 'gray', REVIEW: 'blue' })[r] || 'gray'
+
+// Chart
+const chart = computed(() => {
+  if (!ag.value?.accounts?.equity) return { dates: [], series: [], yMin: 900 }
+  const ser = ag.value.accounts.equity
+  const dates = ser.map((r) => r.date)
+  const agentVals = ser.map((r) => r.agents)
+  const statsVals = ser.map((r) => r.stats)
+  const spyVals = ser.map((r) => r.spy)
+  const all = [...agentVals, ...statsVals, ...spyVals].filter((v) => v != null)
+  const yMin = all.length ? Math.floor(Math.min(...all) / 50) * 50 : 900
+  const series = []
+  if (agentVals.some((v) => v != null)) series.push({ label: 'Agent desk', color: 'agents', values: agentVals })
+  if (statsVals.some((v) => v != null)) series.push({ label: 'Stat picks', color: 'stats', values: statsVals })
+  series.push({ label: 'SPY', color: 'spy', values: spyVals })
+  return { dates, series, yMin }
+})
+
+// Congress summary
+const filing = computed(() => s.value?.study?.summary?.filing_date || {})
+const spy = computed(() => s.value?.study?.summary?.spy || {})
+const reg = (p) => (s.value?.study?.regressions || []).find((r) => r.portfolio === p) || {}
 const filingReg = computed(() => reg('filing_date'))
-const vc = computed(() => s.value.verdict_counts.trade)
-const judged = computed(() => members.value.filter((m) => m.verdict_trade !== 'insufficient')
-  .sort((a, b) => b.trade.excess_ann - a.trade.excess_ann))
-const top = computed(() => judged.value.slice(0, 5))
-const bottom = computed(() => judged.value.slice(-5).reverse())
 </script>
