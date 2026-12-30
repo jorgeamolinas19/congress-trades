@@ -1,3 +1,4 @@
 {
-  "git": { "deploymentEnabled": false }
+  "git": { "deploymentEnabled": false },
+  "ignoreCommand": "if [ \"$VERCEL_GIT_COMMIT_REF\" = \"agents-state\" ]; then exit 0; else exit 1; fi"
 }
