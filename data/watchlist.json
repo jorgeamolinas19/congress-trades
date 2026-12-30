@@ -1,0 +1,62 @@
+[
+  {
+    "ticker": "NVDA",
+    "note": "",
+    "source": "manual",
+    "added": "2026-12-29"
+  },
+  {
+    "ticker": "AAPL",
+    "note": "",
+    "source": "manual",
+    "added": "2026-12-29"
+  },
+  {
+    "ticker": "MSFT",
+    "note": "",
+    "source": "manual",
+    "added": "2026-12-29"
+  },
+  {
+    "ticker": "AMZN",
+    "note": "",
+    "source": "manual",
+    "added": "2026-12-29"
+  },
+  {
+    "ticker": "META",
+    "note": "",
+    "source": "manual",
+    "added": "2026-12-29"
+  },
+  {
+    "ticker": "GOOGL",
+    "note": "",
+    "source": "manual",
+    "added": "2026-12-29"
+  },
+  {
+    "ticker": "TSLA",
+    "note": "",
+    "source": "manual",
+    "added": "2026-12-29"
+  },
+  {
+    "ticker": "AMD",
+    "note": "",
+    "source": "manual",
+    "added": "2026-12-29"
+  },
+  {
+    "ticker": "PLTR",
+    "note": "",
+    "source": "manual",
+    "added": "2026-12-29"
+  },
+  {
+    "ticker": "CRM",
+    "note": "",
+    "source": "manual",
+    "added": "2026-12-29"
+  }
+]

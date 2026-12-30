@@ -74,10 +74,18 @@ def _agents_section(data: dict) -> str:
     decisions = data.get("decisions", [])
     recent = [d for d in decisions if d.get("age_days", 999) < 2]
     if recent:
-        lines.append("")
-        lines.append("New analyses today:")
-        for d in recent:
-            lines.append(f"  • {d['ticker']} → {d.get('rating', '?')} ({d.get('member', '?')})")
+        congress = [d for d in recent if d.get("source", "congress") == "congress"]
+        wl = [d for d in recent if d.get("source") == "watchlist"]
+        if congress:
+            lines.append("")
+            lines.append("Congress signals analyzed:")
+            for d in congress:
+                lines.append(f"  • {d['ticker']} → {d.get('rating', '?')} ({d.get('member', '?')})")
+        if wl:
+            lines.append("")
+            lines.append("Watchlist analyzed:")
+            for d in wl:
+                lines.append(f"  • {d['ticker']} → {d.get('rating', '?')}")
 
     budget = data.get("budget", {})
     if budget:

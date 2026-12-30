@@ -1,5 +1,5 @@
-"""The agent desk: TradingAgents' view of new congressional buys, tracked in a
-$1,000 paper account next to SPY and the statistical picks model.
+"""The agent desk: TradingAgents' view of congressional buys and watchlist
+stocks, tracked in $1,000 paper accounts next to SPY.
 
     python -m congress.agents analyze AAPL     # one real (paid) analysis, recorded
     python -m congress.agents status           # budget, decisions, accounts
@@ -260,6 +260,19 @@ def select_candidates(rows: list[dict], state: dict, data_date, held: set[str],
             best[r["ticker"]] = r
     ranked = sorted(best.values(), key=lambda r: (prices.yf_symbol(r["ticker"]) in held, -r["score"]))
     return ranked[:limit]
+
+
+def select_watchlist_candidates(state: dict, data_date, held: set[str],
+                                closed_ids: set[str] | None = None, limit: int = 2) -> list[dict]:
+    """Watchlist stocks due for analysis. Same cooldown rules as congressional picks."""
+    from . import watchlist
+    entries = watchlist.load()
+    if not entries:
+        return []
+    recent = _cooldown_tickers(state, data_date, closed_ids or set())
+    rows = watchlist.as_rows(entries)
+    out = [r for r in rows if r["ticker"] not in recent and prices.yf_symbol(r["ticker"]) not in held]
+    return out[:limit]
 
 
 # ---- feedback loop: outcome-based lessons for agents --------------------------------
@@ -540,6 +553,7 @@ def analyze(row: dict, data_date, account: dict | None, max_usd: float = MAX_RUN
         "tx_date": row.get("tx_date"), "amount_raw": row.get("amount_raw"), "source_url": row.get("source_url"),
         "data_date": date, "run_at": pd.Timestamp.now().strftime("%Y-%m-%d %H:%M"),
         "rating": rating if not err else "REVIEW", "action": action_for(rating) if not err else "hold", "error": err,
+        "source": row.get("source", "congress"),
         "stats_rec": row.get("rec"), "stats_score": row.get("score"), "stats_confidence": row.get("confidence"),
         "cost_usd": round(guard.usd, 4), "tokens_in": tin, "tokens_out": tout, "seconds": round(time.time() - t0),
         "models": dict(MODELS), "model_usage": {m: v for m, v in guard.by_model.items()},
@@ -658,8 +672,11 @@ def run_daily(picks: dict | None, closes: pd.DataFrame | None = None, now: pd.Ti
         if new_lessons:
             state.setdefault("lessons", []).extend(new_lessons)
             state["lessons"] = state["lessons"][-MAX_LESSONS:]
+        congress_candidates = select_candidates(rows, state, data_date, held, closed_ids)
+        watchlist_candidates = select_watchlist_candidates(state, data_date, held, closed_ids)
+        all_candidates = congress_candidates + watchlist_candidates
         failures = 0
-        for row in select_candidates(rows, state, data_date, held, closed_ids):
+        for row in all_candidates:
             est = estimate_run_cost(state)
             ok, why = can_run(state, now, est)
             if not ok or len(ran) >= MAX_RUNS_PER_DAY:

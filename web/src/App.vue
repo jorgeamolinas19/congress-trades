@@ -75,7 +75,8 @@ const route = useRoute()
 const links = [
   { to: '/', label: 'Dashboard', names: ['overview'] },
   { to: '/picks', label: 'Signals', names: ['picks'] },
-  { to: '/agents', label: 'Agent desk', names: ['agents'] },
+  { to: '/research', label: 'Research', names: ['research'] },
+  { to: '/agents', label: 'Agents', names: ['agents'] },
   { to: '/members', label: 'Members', names: ['members', 'member'] },
   { to: '/trades', label: 'Trades', names: ['trades'] },
 ]

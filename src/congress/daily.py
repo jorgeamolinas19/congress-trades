@@ -13,7 +13,7 @@ import time
 
 import pandas as pd
 
-from . import agents, clean, dataset, notify, other_assets, prices, recs, scrape_house, scrape_senate, site_data, study
+from . import agents, clean, dataset, notify, other_assets, prices, recs, scrape_house, scrape_senate, site_data, study, watchlist
 from .config import PROCESSED
 from .factors import load_factors
 
@@ -50,6 +50,9 @@ def main() -> None:
         for d in state.get("decisions", []):
             if d.get("symbol"):
                 active_syms.add(d["symbol"])
+        # Include watchlist tickers in price refresh
+        for w in watchlist.load():
+            active_syms.add(prices.yf_symbol(w["ticker"]))
         active = pd.Series(sorted(active_syms))
     except Exception:  # noqa: BLE001
         pass

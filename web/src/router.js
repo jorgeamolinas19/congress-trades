@@ -8,6 +8,7 @@ const router = createRouter({
   routes: [
     { path: '/', name: 'overview', component: () => import('./pages/Overview.vue'), meta: { title: 'Dashboard' } },
     { path: '/picks', name: 'picks', component: () => import('./pages/Picks.vue'), meta: { title: 'Signals' } },
+    { path: '/research', name: 'research', component: () => import('./pages/Research.vue'), meta: { title: 'Research desk' } },
     { path: '/agents', name: 'agents', component: () => import('./pages/Agents.vue'), meta: { title: 'Agent desk' } },
     { path: '/members', name: 'members', component: () => import('./pages/Members.vue'), meta: { title: 'Members' } },
     { path: '/members/:id', name: 'member', component: () => import('./pages/Member.vue'), props: true },
