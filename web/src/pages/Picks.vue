@@ -79,20 +79,40 @@
                 <span v-if="r.option"> · {{ optionText(r.option) }}</span>
               </div>
             </div>
-            <div v-if="r.option && r.option.itm_chance !== undefined" class="ml-auto text-right">
+            <div v-if="livePrice(r) !== null" class="text-right">
+              <div class="text-sm text-ink-gray-5 flex items-center justify-end gap-1">
+                Current price
+                <button class="text-ink-blue-link hover:text-ink-blue-6 p-0.5" title="Refresh price"
+                  @click.stop="refreshPrice(r)" :disabled="r._refreshing">
+                  <svg :class="['w-3.5 h-3.5', r._refreshing && 'animate-spin']" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+                  </svg>
+                </button>
+              </div>
+              <div class="text-xl font-semibold num text-ink-gray-9">{{ usd(livePrice(r)) }}</div>
+              <div v-if="priceChange(r) !== null" class="text-xs num" :class="priceChange(r) >= 0 ? 'text-ink-green-6' : 'text-ink-red-6'">
+                {{ signedPct(priceChange(r)) }} since filing
+              </div>
+            </div>
+            <div v-if="r.option && r.option.itm_chance !== undefined" class="text-right">
               <div class="text-sm text-ink-gray-5">Chance it finishes in the money</div>
               <div class="text-xl font-semibold num text-ink-gray-9">{{ pct(r.option.itm_chance, 0) }}</div>
               <div class="text-xs text-ink-gray-5 num">{{ r.option.days_left }} days left · stock {{ usd(r.option.spot) }}</div>
             </div>
-            <div v-else-if="r.confidence !== undefined" class="ml-auto text-right">
+            <div v-else-if="r.confidence !== undefined" class="text-right">
               <div class="text-sm text-ink-gray-5">Chance it beats SPY (6 mo)</div>
               <div class="text-xl font-semibold num text-ink-gray-9">{{ pct(r.confidence, 0) }}</div>
               <div class="text-xs text-ink-gray-5 num">similar trades averaged {{ signedPct(r.expected_excess_6m) }} vs SPY</div>
             </div>
-            <div v-if="sized(r)" class="text-right" :class="r.confidence === undefined && !r.option?.itm_chance ? 'ml-auto' : ''">
+            <div v-if="sized(r)" class="text-right">
               <div class="text-sm text-ink-gray-5">{{ r.rec === 'not_rated' ? 'Most to put in, if you buy' : 'Put in at most' }}</div>
               <div class="text-xl font-semibold num text-ink-gray-9" :title="sized(r).reason">{{ sized(r).short }}</div>
             </div>
+          </div>
+          <div v-if="verdict(r)" class="mt-3 flex items-center gap-2 rounded-md px-3 py-2 text-sm font-medium"
+            :class="verdict(r).cls">
+            <span>{{ verdict(r).icon }}</span>
+            <span>{{ verdict(r).text }}</span>
           </div>
           <ul v-if="r.reasons && r.reasons.length" class="mt-3 list-disc pl-5 text-sm text-ink-gray-7 space-y-0.5">
             <li v-for="(x, j) in r.reasons" :key="j">{{ x }}</li>
@@ -184,4 +204,53 @@ const totalRisk = computed(() => {
   }, 0)
 })
 const optionText = (o) => [o.type, o.strike ? `$${o.strike} strike` : null, o.expiry ? `exp ${o.expiry}` : null].filter(Boolean).join(' · ')
+
+// Live price: show backend price, allow client-side refresh via Yahoo Finance chart API.
+const livePrices = ref({})
+function livePrice(r) {
+  if (!r.ticker) return null
+  if (livePrices.value[r.ticker] !== undefined) return livePrices.value[r.ticker]
+  return r.current_price ?? null
+}
+function priceChange(r) {
+  const cur = livePrice(r)
+  const at = r.price_at_filing
+  if (!cur || !at || at <= 0) return null
+  return cur / at - 1
+}
+async function refreshPrice(r) {
+  if (!r.ticker || r._refreshing) return
+  r._refreshing = true
+  try {
+    const resp = await fetch(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(r.ticker)}?range=1d&interval=1d`)
+    if (!resp.ok) throw new Error()
+    const j = await resp.json()
+    const price = j.chart?.result?.[0]?.meta?.regularMarketPrice
+    if (price) livePrices.value[r.ticker] = price
+  } catch { /* Yahoo may block from browser — keep backend price */ }
+  r._refreshing = false
+}
+
+// "Still actionable?" verdict based on price move, confidence, and filing age.
+function verdict(r) {
+  if (!r.confidence || !['buy', 'watch'].includes(r.rec)) return null
+  const change = priceChange(r)
+  const daysSinceFiling = r.filing_date ? Math.round((Date.now() - new Date(r.filing_date + 'T00:00:00')) / 86400000) : null
+  if (change !== null && change > 0.15) {
+    return { icon: '⚠️', text: `Up ${(change * 100).toFixed(1)}% since filing — most of the move may be priced in. Consider a smaller position.`, cls: 'bg-amber-50 text-amber-800' }
+  }
+  if (change !== null && change < -0.10) {
+    return { icon: '🔻', text: `Down ${(change * 100).toFixed(1)}% since filing — the thesis may be broken. Proceed with caution.`, cls: 'bg-red-50 text-red-800' }
+  }
+  if (daysSinceFiling && daysSinceFiling > 25) {
+    return { icon: '⏳', text: `Filed ${daysSinceFiling} days ago — getting stale. The edge from disclosure timing fades.`, cls: 'bg-amber-50 text-amber-800' }
+  }
+  if (r.confidence >= 0.55) {
+    return { icon: '✅', text: `Still actionable — ${(r.confidence * 100).toFixed(0)}% chance of beating SPY. Buy up to ${sized(r)?.short || '—'}.`, cls: 'bg-green-50 text-green-800' }
+  }
+  if (r.confidence >= 0.45) {
+    return { icon: '👀', text: `Marginal edge (${(r.confidence * 100).toFixed(0)}%). Worth watching; size conservatively if you buy.`, cls: 'bg-blue-50 text-blue-800' }
+  }
+  return null
+}
 </script>
