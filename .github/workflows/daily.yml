@@ -71,6 +71,7 @@ jobs:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           TAURIC_API_KEY: ${{ secrets.TAURIC_API_KEY }}
           FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
         run: python -u -m congress.daily
 
       - name: Encrypt the agent-desk state for the push job

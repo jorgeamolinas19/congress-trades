@@ -13,7 +13,7 @@ import time
 
 import pandas as pd
 
-from . import agents, clean, dataset, other_assets, prices, recs, scrape_house, scrape_senate, site_data, study
+from . import agents, clean, dataset, notify, other_assets, prices, recs, scrape_house, scrape_senate, site_data, study
 from .config import PROCESSED
 from .factors import load_factors
 
@@ -79,6 +79,11 @@ def main() -> None:
         print(f"    {res}", flush=True)
     except Exception as e:  # noqa: BLE001
         print(f"    agent desk failed ({type(e).__name__}: {e}); the rest of the update is unaffected", flush=True)
+
+    try:
+        step("Email notification", notify.main)
+    except Exception as e:  # noqa: BLE001
+        print(f"    notification failed ({type(e).__name__}: {e}); non-critical", flush=True)
 
 
 if __name__ == "__main__":
