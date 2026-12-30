@@ -107,22 +107,23 @@ def simulate(decisions: list[dict], closes: pd.DataFrame, rules: Rules = Rules()
         for d in sorted((x for x in todays if x["action"] == "buy"), key=lambda x: -(x.get("priority") or 0)):
             sym = d["symbol"]
             px = price(sym, i)
+            size = d.get("position_usd") or rules.position_usd
             if sym in positions:
                 outcomes[d["id"]] = {"status": "skipped", "note": "Already holding it."}
             elif not np.isfinite(px):
                 outcomes[d["id"]] = {"status": "skipped", "note": "No price data for this symbol."}
             elif len(positions) >= rules.max_positions:
                 outcomes[d["id"]] = {"status": "skipped", "note": f"All {rules.max_positions} position slots were full."}
-            elif cash < rules.position_usd - 1e-9:
+            elif cash < size - 1e-9:
                 outcomes[d["id"]] = {"status": "skipped", "note": "Not enough cash."}
             else:
                 entry = px * (1 + rules.slippage)
-                cash -= rules.position_usd
+                cash -= size
                 positions[sym] = {"ticker": d["ticker"], "decision_id": d["id"], "entry_i": i, "entry_price": entry,
-                                  "shares": rules.position_usd / entry, "cost": rules.position_usd,
+                                  "shares": size / entry, "cost": size,
                                   "exit_i": i + rules.hold_days}
                 outcomes[d["id"]] = {"status": "filled", "date": _iso(cal[i]), "price": entry,
-                                     "note": f"Bought ${rules.position_usd:,.0f} at the close."}
+                                     "note": f"Bought ${size:,.0f} at the close."}
         value = cash + sum(p["shares"] * price(s, i) for s, p in positions.items())
         equity.append({"date": _iso(cal[i]), "value": float(value)})
 
@@ -164,4 +165,27 @@ def summarize(result: dict, start_cash: float) -> dict:
         "cash": result["cash"], "n_open": len(result["positions"]), "n_closed": len(closed),
         "win_rate": (len(wins) / len(closed)) if closed else None,
         "avg_trade_pct": float(np.mean([c["pnl_pct"] for c in closed])) if closed else None,
+    }
+
+
+def edge_stats(closed: list[dict]) -> dict:
+    """Statistical edge measurement for closed trades: mean excess return,
+    t-stat, win rate, and whether we have enough data to draw conclusions."""
+    if not closed:
+        return {"n": 0, "enough_data": False}
+    pnls = np.array([c["pnl_pct"] for c in closed])
+    n = len(pnls)
+    mean = float(np.mean(pnls))
+    std = float(np.std(pnls, ddof=1)) if n > 1 else 0.0
+    t = mean / (std / np.sqrt(n)) if std > 0 else 0.0
+    wins = int(np.sum(pnls > 0))
+    p_value = None
+    if n > 1:
+        from scipy.stats import t as tdist
+        p_value = float(2 * tdist.sf(abs(t), n - 1))
+    return {
+        "n": n, "mean_pnl_pct": mean, "std_pnl_pct": std,
+        "t_stat": float(t), "p_value": p_value,
+        "win_rate": wins / n, "wins": wins, "losses": n - wins,
+        "enough_data": n >= 20,
     }

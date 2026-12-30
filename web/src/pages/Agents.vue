@@ -34,6 +34,16 @@
           :sub="`${d.budget.runs} ${d.budget.runs === 1 ? 'analysis' : 'analyses'} · about ${usd(d.budget.est_run)} each`" />
       </section>
 
+      <div v-if="a.edge && a.edge.n > 0" class="rounded-lg border border-outline-gray-2 bg-surface-gray-1 px-3 py-2 text-sm text-ink-gray-6">
+        <strong class="text-ink-gray-8">Edge tracker:</strong>
+        {{ a.edge.n }} closed trades · {{ signedPct(a.edge.mean_pnl_pct) }} avg return · {{ pct(a.edge.win_rate) }} win rate ·
+        t={{ a.edge.t_stat?.toFixed(2) || '—' }}
+        <span v-if="a.edge.enough_data" :class="a.edge.t_stat > 2 ? 'text-ink-green-6' : a.edge.t_stat > 1.5 ? 'text-ink-amber-7' : 'text-ink-red-6'">
+          ({{ a.edge.t_stat > 2 ? 'statistically significant' : a.edge.t_stat > 1.5 ? 'suggestive, needs more trades' : 'no edge detected yet' }})
+        </span>
+        <span v-else class="text-ink-gray-5">(need ≥20 closed trades to assess)</span>
+      </div>
+
       <section v-if="chart.dates.length > 1" class="rounded-lg border border-outline-gray-2 p-4">
         <GrowthChart title="Paper accounts: $1,000 each" unit="usd" :y-min="chart.yMin"
           :subtitle="`Started ${date(d.start)}. Prices through ${date(d.data_date)}. Trades fill at the next close, with ${pct(d.rules.slippage, 1)} slippage.`"

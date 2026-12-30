@@ -2,9 +2,10 @@ import pandas as pd
 import pytest
 
 from congress import agents
-from congress.agents import (BudgetExceeded, BudgetGuard, action_for, add_to_ledger, can_run, estimate_run_cost,
-                             is_infrastructure_failure, is_quota_error, month_spent, new_state, price_usd,
-                             register_stats_picks, select_candidates)
+from congress.agents import (POSITION_TIERS, BudgetExceeded, BudgetGuard, action_for, add_to_ledger, can_run,
+                             estimate_run_cost, is_infrastructure_failure, is_quota_error, month_spent,
+                             new_state, price_usd, register_stats_picks, select_candidates,
+                             _agent_decisions, _cooldown_tickers)
 
 
 def test_prices_use_the_longest_matching_model_and_charge_unknowns_a_lot():
@@ -86,7 +87,7 @@ def row(ticker, score, rec="watch", reason="", member="A B", fd="2026-10-01"):
 
 def test_candidates_skip_late_filings_takeovers_and_recently_analyzed_and_rank_by_score():
     s = new_state()
-    s["decisions"] = [{"ticker": "OLD", "data_date": "2026-10-03"}]
+    s["decisions"] = [{"ticker": "OLD", "data_date": "2026-10-03", "id": "OLD:2026-10-03"}]
     rows = [row("AAA", 0.50), row("BBB", 0.60), row("LATE", 0.9, "dont_buy", "Filed 90 days after the trade."),
             row("DEAL", 0.9, "dont_buy", "Recent takeover or merger headline"), row("OLD", 0.99),
             row("AAA", 0.55), {**row("SELL", 0.9), "side": "sell"}, {"ticker": "NOSCORE", "side": "buy", "asset_class": "Stock"}]
@@ -153,3 +154,43 @@ def test_budget_abort_propagates_out_of_a_real_parallel_langgraph_run():
     llm.callbacks = [ok]
     assert g.compile().invoke({"out": []})["out"] == ["ok", "ok", "ok"]
     assert ok.by_model["gpt-4.1-mini"]["calls"] == 3
+
+
+def test_cooldown_skips_tickers_with_closed_positions():
+    s = new_state()
+    s["decisions"] = [{"ticker": "CLOSED", "data_date": "2026-10-03", "id": "CLOSED:2026-10-03"},
+                      {"ticker": "OPEN", "data_date": "2026-10-03", "id": "OPEN:2026-10-03"}]
+    closed_ids = {"CLOSED:2026-10-03"}
+    recent = _cooldown_tickers(s, "2026-10-06", closed_ids)
+    assert "CLOSED" not in recent and "OPEN" in recent
+
+
+def test_cooldown_allows_re_analysis_after_position_closes():
+    s = new_state()
+    s["decisions"] = [{"ticker": "AAA", "data_date": "2026-10-03", "id": "AAA:2026-10-03"}]
+    rows = [row("AAA", 0.8)]
+    assert select_candidates(rows, s, "2026-10-06", held=set(), closed_ids=set()) == []
+    assert len(select_candidates(rows, s, "2026-10-06", held=set(), closed_ids={"AAA:2026-10-03"})) == 1
+
+
+def test_tiered_sizing_buy_gets_more_than_overweight():
+    s = new_state()
+    s["decisions"] = [
+        {"id": "A:d", "ticker": "A", "symbol": "A", "action": "buy", "rating": "Buy", "data_date": "2026-10-01"},
+        {"id": "B:d", "ticker": "B", "symbol": "B", "action": "buy", "rating": "Overweight", "data_date": "2026-10-01"},
+    ]
+    decs = _agent_decisions(s)
+    assert decs[0]["position_usd"] == POSITION_TIERS["Buy"] == 150.0
+    assert decs[1]["position_usd"] == POSITION_TIERS["Overweight"] == 100.0
+
+
+def test_edge_stats_with_trades():
+    from congress.paper import edge_stats
+    closed = [{"pnl_pct": 0.05}, {"pnl_pct": -0.02}, {"pnl_pct": 0.03}, {"pnl_pct": 0.01}]
+    stats = edge_stats(closed)
+    assert stats["n"] == 4 and stats["wins"] == 3 and stats["losses"] == 1
+    assert stats["win_rate"] == 0.75
+    assert not stats["enough_data"]  # need >= 20
+
+    empty = edge_stats([])
+    assert empty["n"] == 0 and not empty["enough_data"]

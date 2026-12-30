@@ -9,8 +9,8 @@ How it fits together
     picks the best candidates that the budget allows, runs TradingAgents on each,
     and records the five-tier rating (Buy / Overweight / Hold / Underweight /
     Sell) with the debate and risk write-ups.
-  * A rating becomes a paper trade by the rules in congress.paper: Buy and
-    Overweight invest $100 at the next close, Sell and Underweight close the
+  * A rating becomes a paper trade by the rules in congress.paper: Buy invests
+    $150, Overweight $100, at the next close; Sell and Underweight close the
     position, Hold does nothing; positions are closed after 20 trading days.
   * The account is replayed from the decision list every time (never stored).
   * The result goes to web/public/picks/agents.json, which is git-ignored (it
@@ -40,6 +40,15 @@ import pandas as pd
 
 from . import paper, prices
 from .config import PROCESSED, ROOT
+
+# Load .env if present (no dependency required)
+_env_path = ROOT / ".env"
+if _env_path.exists():
+    for _line in _env_path.read_text().splitlines():
+        _line = _line.strip()
+        if _line and not _line.startswith("#") and "=" in _line:
+            _k, _, _v = _line.partition("=")
+            os.environ.setdefault(_k.strip(), _v.strip().strip("\"'"))
 
 PRIVATE = ROOT / "data" / "private"
 STATE_PATH = Path(os.environ.get("AGENTS_STATE_PATH") or PRIVATE / "agents_state.json")
@@ -72,7 +81,10 @@ TA_LIMITS = {"max_debate_rounds": 1, "max_risk_discuss_rounds": 1, "max_tool_rou
 
 QUOTA_MARKERS = ("insufficient_quota", "credit_balance_exhausted", "no credits remaining", "billing_hard_limit")
 MAX_CONSECUTIVE_FAILURES = 2
-COOLDOWN_DAYS = 10         # don't re-analyze a ticker sooner than this
+COOLDOWN_DAYS = 10         # don't re-analyze a ticker sooner than this (skipped if position already closed)
+
+# ponytail: tiered sizing — Buy gets 1.5x, Overweight 1x, default fallback 1x
+POSITION_TIERS = {"Buy": 150.0, "Overweight": 100.0}
 CLIP = 5000                # characters kept per report section
 
 
@@ -214,12 +226,24 @@ def register_stats_picks(state: dict, rows: list[dict], data_date) -> int:
     return added
 
 
-def select_candidates(rows: list[dict], state: dict, data_date, held: set[str], limit: int = MAX_RUNS_PER_DAY) -> list[dict]:
+def _cooldown_tickers(state: dict, data_date, closed_ids: set[str]) -> set[str]:
+    """Tickers that were analyzed recently and whose position is still open (or held)."""
+    cutoff = pd.Timestamp(data_date) - pd.Timedelta(days=COOLDOWN_DAYS)
+    out = set()
+    for d in state["decisions"]:
+        if pd.Timestamp(d["data_date"]) > cutoff:
+            # ponytail: skip cooldown if position already closed — new info deserves a fresh look
+            if d["id"] not in closed_ids:
+                out.add(d["ticker"])
+    return out
+
+
+def select_candidates(rows: list[dict], state: dict, data_date, held: set[str],
+                      closed_ids: set[str] | None = None, limit: int = MAX_RUNS_PER_DAY) -> list[dict]:
     """New disclosed stock buys, best statistical score first, one per ticker.
     Late filings and takeover headlines are skipped: the stats model already
     rules them out and they aren't worth the budget."""
-    cutoff = pd.Timestamp(data_date) - pd.Timedelta(days=COOLDOWN_DAYS)
-    recent = {d["ticker"] for d in state["decisions"] if pd.Timestamp(d["data_date"]) > cutoff}
+    recent = _cooldown_tickers(state, data_date, closed_ids or set())
     best: dict[str, dict] = {}
     for r in rows:
         if r.get("side") != "buy" or r.get("asset_class") != "Stock" or not r.get("ticker") or r.get("score") is None:
@@ -327,8 +351,9 @@ def _agent_decisions(state: dict) -> list[dict]:
     out = []
     for i, d in enumerate(state["decisions"]):
         if d["action"] in ("buy", "sell"):
+            size = POSITION_TIERS.get(d.get("rating"), RULES.position_usd)
             out.append({"id": d["id"], "symbol": d["symbol"], "ticker": d["ticker"], "action": d["action"],
-                        "data_date": d["data_date"], "priority": -i})
+                        "data_date": d["data_date"], "priority": -i, "position_usd": size})
     return out
 
 
@@ -383,10 +408,12 @@ def export(state: dict, closes: pd.DataFrame, now: pd.Timestamp, note: str = "")
         "budget": {"cap": MONTHLY_CAP_USD, "month": month_key(now), "spent": round(spent, 4), "runs": led.get("runs", 0),
                    "tokens_in": led.get("tokens_in", 0), "tokens_out": led.get("tokens_out", 0),
                    "est_run": round(est, 4), "can_run": ok, "paused_because": "" if ok else why},
-        "accounts": {"agents": {**paper.summarize(acc["agents"], RULES.start_cash), "positions": acc["agents"]["positions"],
-                                "closed": acc["agents"]["closed"]},
-                     "stats": {**paper.summarize(acc["stats"], RULES.start_cash), "positions": acc["stats"]["positions"],
-                               "closed": acc["stats"]["closed"]},
+        "accounts": {"agents": {**paper.summarize(acc["agents"], RULES.start_cash),
+                                "edge": paper.edge_stats(acc["agents"]["closed"]),
+                                "positions": acc["agents"]["positions"], "closed": acc["agents"]["closed"]},
+                     "stats": {**paper.summarize(acc["stats"], RULES.start_cash),
+                               "edge": paper.edge_stats(acc["stats"]["closed"]),
+                               "positions": acc["stats"]["positions"], "closed": acc["stats"]["closed"]},
                      "spy": {"value": spy_last, "return": spy_last / RULES.start_cash - 1}},
         "series": series, "decisions": decisions,
     }
@@ -419,8 +446,9 @@ def run_daily(picks: dict | None, closes: pd.DataFrame | None = None, now: pd.Ti
         started = time.time()
         acc = simulate_accounts(state, closes)
         held = {p["symbol"] for p in acc["agents"]["positions"]}
+        closed_ids = {c["decision_id"] for c in acc["agents"]["closed"]}
         failures = 0
-        for row in select_candidates(rows, state, data_date, held):
+        for row in select_candidates(rows, state, data_date, held, closed_ids):
             est = estimate_run_cost(state)
             ok, why = can_run(state, now, est)
             if not ok or len(ran) >= MAX_RUNS_PER_DAY:

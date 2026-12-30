@@ -27,8 +27,13 @@ def step(name, fn, *a, **k):
 
 
 def main() -> None:
-    step("Senate filings", scrape_senate.run)
-    step("House filings", scrape_house.run)
+    # Scraping can fail when the Senate/House sites block datacenter IPs;
+    # the rest of the pipeline still works from cached filings.
+    for name, fn in [("Senate filings", scrape_senate.run), ("House filings", scrape_house.run)]:
+        try:
+            step(name, fn)
+        except Exception as e:  # noqa: BLE001
+            print(f"    {name} failed ({type(e).__name__}: {e}); continuing with cached filings", flush=True)
     step("Clean trades", clean.build)
     stage1 = pd.read_parquet(PROCESSED / "trades_stage1.parquet")
     syms = sorted(set(stage1.ticker.map(prices.yf_symbol)) | {"SPY"})

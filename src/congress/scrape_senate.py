@@ -22,18 +22,29 @@ CACHE.mkdir(parents=True, exist_ok=True)
 PTR_REPORT_TYPE = "[11]"
 
 
-def _session() -> requests.Session:
+class SenateAccessError(RuntimeError):
+    pass
+
+
+def _session(retries: int = 3) -> requests.Session:
     s = requests.Session()
     s.headers["User-Agent"] = USER_AGENT
-    r = s.get(f"{BASE}/search/home/", timeout=60)
-    tok = re.search(r'name="csrfmiddlewaretoken" value="([^"]+)"', r.text).group(1)
-    s.post(
-        f"{BASE}/search/home/",
-        data={"prohibition_agreement": "1", "csrfmiddlewaretoken": tok},
-        headers={"Referer": f"{BASE}/search/home/"},
-        timeout=60,
+    for attempt in range(retries):
+        r = s.get(f"{BASE}/search/home/", timeout=60)
+        m = re.search(r'name="csrfmiddlewaretoken" value="([^"]+)"', r.text)
+        if m:
+            s.post(
+                f"{BASE}/search/home/",
+                data={"prohibition_agreement": "1", "csrfmiddlewaretoken": m.group(1)},
+                headers={"Referer": f"{BASE}/search/home/"},
+                timeout=60,
+            )
+            return s
+        time.sleep(5 * (attempt + 1))
+    raise SenateAccessError(
+        f"Senate eFD site did not return a CSRF token after {retries} attempts "
+        f"(status {r.status_code}, {len(r.text)} bytes). The site may be blocking this IP."
     )
-    return s
 
 
 def list_filings(s: requests.Session, year: int) -> list[dict]:
