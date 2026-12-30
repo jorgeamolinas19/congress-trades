@@ -12,6 +12,7 @@ import pandas as pd
 
 from . import clean, dataset, plots, prices, scrape_house, scrape_senate, study, validate
 from .config import PROCESSED
+from .factors import load_factors
 
 
 def main(offline: bool = False) -> None:
@@ -29,6 +30,7 @@ def main(offline: bool = False) -> None:
     xc = validate.senate_crosscheck(d)
     (PROCESSED / "senate_crosscheck.json").write_text(json.dumps(xc, indent=2))
     validate.spot_check_sample(d)
+    load_factors(refresh=True)
     study.main()
     plots.all_figures()
 

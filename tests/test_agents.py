@@ -2,7 +2,8 @@ import pandas as pd
 import pytest
 
 from congress import agents
-from congress.agents import (POSITION_TIERS, BudgetExceeded, BudgetGuard, action_for, add_to_ledger, can_run,
+from congress.agents import (POSITION_TIERS, BudgetExceeded, BudgetGuard, action_for, add_to_ledger,
+                             build_lessons, _format_lessons, can_run,
                              estimate_run_cost, is_infrastructure_failure, is_quota_error, month_spent,
                              new_state, price_usd, register_stats_picks, select_candidates,
                              _agent_decisions, _cooldown_tickers)
@@ -195,3 +196,47 @@ def test_edge_stats_with_trades():
 
     empty = edge_stats([])
     assert empty["n"] == 0 and not empty["enough_data"]
+
+
+def test_build_lessons_matches_closed_to_decisions():
+    s = new_state()
+    s["decisions"] = [
+        {"id": "AAPL:2026-10-01", "ticker": "AAPL", "rating": "Buy", "action": "buy",
+         "data_date": "2026-10-01", "sections": {"bull": "Strong iPhone sales", "bear": "China risk"}},
+        {"id": "MSFT:2026-10-01", "ticker": "MSFT", "rating": "Overweight", "action": "buy",
+         "data_date": "2026-10-01", "sections": {}},
+    ]
+    closed = [
+        {"decision_id": "AAPL:2026-10-01", "pnl_pct": 0.05, "days_held": 20,
+         "entry_price": 150.0, "exit_price": 157.5, "reason": "time", "exit_date": "2026-10-29"},
+        {"decision_id": "MSFT:2026-10-01", "pnl_pct": -0.03, "days_held": 20,
+         "entry_price": 400.0, "exit_price": 388.0, "reason": "time", "exit_date": "2026-10-29"},
+    ]
+    lessons = build_lessons(s, closed)
+    assert len(lessons) == 2
+    assert "AAPL rated Buy" in lessons[0]["lesson"] and "WIN" in lessons[0]["lesson"]
+    assert "MSFT rated Overweight" in lessons[1]["lesson"] and "LOSS" in lessons[1]["lesson"]
+    assert lessons[0]["pnl_pct"] == 0.05
+
+    # Duplicate detection: running again produces nothing new
+    s["lessons"] = lessons
+    assert build_lessons(s, closed) == []
+
+
+def test_format_lessons_prioritizes_same_ticker():
+    s = new_state()
+    s["lessons"] = [
+        {"id": "1", "ticker": "AAPL", "lesson": "AAPL lesson 1", "pnl_pct": 0.05, "created": "2026-10-29", "sector": ""},
+        {"id": "2", "ticker": "MSFT", "lesson": "MSFT lesson", "pnl_pct": -0.02, "created": "2026-10-29", "sector": ""},
+        {"id": "3", "ticker": "AAPL", "lesson": "AAPL lesson 2", "pnl_pct": -0.01, "created": "2026-10-30", "sector": ""},
+    ]
+    text = _format_lessons(s, "AAPL")
+    assert "Past Trade Lessons" in text
+    # Same-ticker lessons come first
+    aapl1_pos = text.index("AAPL lesson 1")
+    aapl2_pos = text.index("AAPL lesson 2")
+    msft_pos = text.index("MSFT lesson")
+    assert aapl1_pos < msft_pos and aapl2_pos < msft_pos
+
+    # No lessons → empty string
+    assert _format_lessons(new_state(), "AAPL") == ""

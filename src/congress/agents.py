@@ -88,6 +88,7 @@ COOLDOWN_DAYS = 10         # don't re-analyze a ticker sooner than this (skipped
 # ponytail: tiered sizing — Buy gets 1.5x, Overweight 1x, default fallback 1x
 POSITION_TIERS = {"Buy": 150.0, "Overweight": 100.0}
 CLIP = 5000                # characters kept per report section
+MAX_LESSONS = 50           # keep only the most recent lessons in state
 
 
 def price_usd(model: str, tokens_in: int, tokens_out: int) -> float:
@@ -156,7 +157,7 @@ class BudgetGuard(_Base):
 # ---- state -----------------------------------------------------------------------
 def new_state() -> dict:
     return {"version": 1, "created": pd.Timestamp.now().strftime("%Y-%m-%d"), "decisions": [],
-            "stats_picks": [], "ledger": {}, "errors": []}
+            "stats_picks": [], "ledger": {}, "errors": [], "lessons": []}
 
 
 def load_state(path: Path = STATE_PATH) -> dict:
@@ -259,6 +260,53 @@ def select_candidates(rows: list[dict], state: dict, data_date, held: set[str],
             best[r["ticker"]] = r
     ranked = sorted(best.values(), key=lambda r: (prices.yf_symbol(r["ticker"]) in held, -r["score"]))
     return ranked[:limit]
+
+
+# ---- feedback loop: outcome-based lessons for agents --------------------------------
+def build_lessons(state: dict, closed: list[dict]) -> list[dict]:
+    """Match closed positions to their original decisions and generate lessons.
+    Each lesson is a compact string the agents can learn from on future analyses."""
+    decisions_by_id = {d["id"]: d for d in state["decisions"]}
+    seen = {l["id"] for l in state.get("lessons", [])}
+    new = []
+    for c in closed:
+        did = c["decision_id"]
+        if did in seen or did not in decisions_by_id:
+            continue
+        d = decisions_by_id[did]
+        pnl = c["pnl_pct"] * 100
+        outcome = f"+{pnl:.1f}%" if pnl >= 0 else f"{pnl:.1f}%"
+        win = "WIN" if pnl > 0 else "LOSS"
+        bull = (d.get("sections", {}).get("bull") or "")[:200].replace("\n", " ").strip()
+        bear = (d.get("sections", {}).get("bear") or "")[:200].replace("\n", " ").strip()
+        parts = [f"{d['ticker']} rated {d['rating']} → {outcome} ({win}, {c['days_held']}d)"]
+        if bull:
+            parts.append(f"Bull thesis: {bull}")
+        if bear:
+            parts.append(f"Bear thesis: {bear}")
+        reason = c.get("reason", "time")
+        parts.append(f"Exit: {reason}. Entry ${c['entry_price']:.2f} → Exit ${c['exit_price']:.2f}")
+        new.append({"id": did, "ticker": d["ticker"], "sector": d.get("sections", {}).get("fundamentals", "")[:60],
+                     "lesson": " | ".join(parts), "pnl_pct": c["pnl_pct"], "created": c["exit_date"]})
+    return new
+
+
+def _format_lessons(state: dict, ticker: str) -> str:
+    """Format recent lessons for injection into agent context.
+    Prioritizes: same ticker > recent > diverse outcomes."""
+    lessons = state.get("lessons", [])
+    if not lessons:
+        return ""
+    same = [l for l in lessons if l["ticker"] == ticker]
+    other = [l for l in lessons if l["ticker"] != ticker]
+    # Show up to 3 same-ticker lessons + up to 7 recent others = 10 max
+    selected = same[:3] + other[:7]
+    if not selected:
+        return ""
+    lines = ["--- Past Trade Lessons (learn from these outcomes) ---"]
+    for l in selected:
+        lines.append(f"- {l['lesson']}")
+    return "\n".join(lines)
 
 
 # ---- enrichment: live fundamental + news context ------------------------------------
@@ -443,7 +491,8 @@ def portfolio_context(account: dict | None):
                                                 average_price=round(p["entry_price"], 2)) for p in account["positions"]])
 
 
-def analyze(row: dict, data_date, account: dict | None, max_usd: float = MAX_RUN_USD) -> dict:
+def analyze(row: dict, data_date, account: dict | None, max_usd: float = MAX_RUN_USD,
+            state: dict | None = None) -> dict:
     """One paid TradingAgents analysis. Always returns a decision record, even
     when the run fails or is stopped by the budget guard (then `error` is set)."""
     from tradingagents.default_config import DEFAULT_CONFIG
@@ -462,14 +511,20 @@ def analyze(row: dict, data_date, account: dict | None, max_usd: float = MAX_RUN
                 "memory_log_path": str(work / "memory" / "trading_memory.md")})
     guard = BudgetGuard(max_usd, fallback_model=MODELS["deep"])
     fundamentals = fetch_fundamentals(symbol)
+    lessons = _format_lessons(state, ticker) if state else ""
     t0, err, fs, rating = time.time(), None, {}, "REVIEW"
     try:
         ta = TradingAgentsGraph(debug=False, config=cfg, callbacks=[guard])
+        extra_context = ""
         if fundamentals:
+            extra_context += f"\n\n--- Live Fundamentals ---\n{fundamentals}"
+        if lessons:
+            extra_context += f"\n\n{lessons}"
+        if extra_context:
             _orig_create = ta.create_run_state
             def _enriched_create(*a, **kw):
                 st = _orig_create(*a, **kw)
-                st["instrument_context"] = (st.get("instrument_context") or "") + f"\n\n--- Live Fundamentals (yfinance) ---\n{fundamentals}"
+                st["instrument_context"] = (st.get("instrument_context") or "") + extra_context
                 return st
             ta.create_run_state = _enriched_create
         fs, rating = ta.propagate(symbol, date, portfolio=portfolio_context(account))
@@ -555,6 +610,7 @@ def export(state: dict, closes: pd.DataFrame, now: pd.Timestamp, note: str = "")
         "rules": {"start_cash": RULES.start_cash, "position_usd": RULES.position_usd, "max_positions": RULES.max_positions,
                   "hold_days": RULES.hold_days, "slippage": RULES.slippage},
         "models": dict(MODELS), "note": note,
+        "lessons": len(state.get("lessons", [])),
         "budget": {"cap": MONTHLY_CAP_USD, "month": month_key(now), "spent": round(spent, 4), "runs": led.get("runs", 0),
                    "tokens_in": led.get("tokens_in", 0), "tokens_out": led.get("tokens_out", 0),
                    "est_run": round(est, 4), "can_run": ok, "paused_because": "" if ok else why},
@@ -597,6 +653,11 @@ def run_daily(picks: dict | None, closes: pd.DataFrame | None = None, now: pd.Ti
         acc = simulate_accounts(state, closes)
         held = {p["symbol"] for p in acc["agents"]["positions"]}
         closed_ids = {c["decision_id"] for c in acc["agents"]["closed"]}
+        # feedback loop: learn from closed positions before new analyses
+        new_lessons = build_lessons(state, acc["agents"]["closed"])
+        if new_lessons:
+            state.setdefault("lessons", []).extend(new_lessons)
+            state["lessons"] = state["lessons"][-MAX_LESSONS:]
         failures = 0
         for row in select_candidates(rows, state, data_date, held, closed_ids):
             est = estimate_run_cost(state)
@@ -608,7 +669,7 @@ def run_daily(picks: dict | None, closes: pd.DataFrame | None = None, now: pd.Ti
                 note = "Stopped early: the daily time limit was reached."
                 break
             remaining = MONTHLY_CAP_USD * HARD_STOP - month_spent(state, now)
-            dec = analyze(row, data_date, acc["agents"], max_usd=min(MAX_RUN_USD, remaining))
+            dec = analyze(row, data_date, acc["agents"], max_usd=min(MAX_RUN_USD, remaining), state=state)
             if dec["error"]:
                 state["errors"] = (state["errors"] + [{"at": dec["run_at"], "ticker": dec["ticker"], "error": dec["error"]}])[-50:]
             if is_infrastructure_failure(dec):
@@ -660,7 +721,7 @@ def main(argv: list[str]) -> None:
             raise SystemExit(f"Refusing to run: {why}")
         acc = simulate_accounts(state, closes)
         print(f"analyzing {ticker} as of {data_date.date()} with {MODELS} (ceiling ${max_usd:.2f}) ...", flush=True)
-        dec = analyze(row, data_date, acc["agents"], max_usd=max_usd)
+        dec = analyze(row, data_date, acc["agents"], max_usd=max_usd, state=state)
         if is_infrastructure_failure(dec):
             raise SystemExit(f"The run failed before any model call completed (nothing spent, nothing recorded): {dec['error']}")
         if not any(x["id"] == dec["id"] for x in state["decisions"]):

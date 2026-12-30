@@ -40,9 +40,19 @@ def main() -> None:
     step("Prices for new tickers", prices.download, syms, threads=2)
     step("Price-side filters", dataset.build)
 
-    # Fresh prices for anything traded in the last ~13 months (features, outcomes, sizing).
+    # Fresh prices for anything traded in the last ~13 months, plus any symbol in
+    # an open paper-trading position (dividend adjustments rescale history).
     t = pd.read_parquet(PROCESSED / "trades.parquet")
     active = t[t.filing_date > pd.Timestamp.today() - pd.Timedelta(days=400)].symbol
+    try:
+        state = agents.load_state()
+        active_syms = set(active)
+        for d in state.get("decisions", []):
+            if d.get("symbol"):
+                active_syms.add(d["symbol"])
+        active = pd.Series(sorted(active_syms))
+    except Exception:  # noqa: BLE001
+        pass
     n = step("Refresh active prices", prices.refresh, sorted(set(active) | {"SPY"}))
     print(f"    {n} symbols refreshed", flush=True)
 

@@ -12,6 +12,7 @@ The model is a logistic regression on features known at the decision date:
   log_amount    log of the disclosed amount (range midpoint)
   log_delay     log(1 + days from trade to disclosure)
   crowd         other members who disclosed buying the same stock in the prior 30 days
+  drawdown_3m   max drawdown in the 3 months before entry (distressed stocks)
 
 Target: did the stock beat SPY over the 6 months after entry (the day after
 disclosure). It is fitted on decisions before 2020-07 (so every training
@@ -42,7 +43,7 @@ from .config import PROCESSED, ROOT
 
 OUT = ROOT / "web" / "public" / "picks"
 HOLD = 126
-FEATURES = ["member_odds", "runup", "momentum", "log_amount", "log_delay", "crowd"]
+FEATURES = ["member_odds", "runup", "momentum", "log_amount", "log_delay", "crowd", "drawdown_3m"]
 TRAIN_END = pd.Timestamp("2020-07-01")
 TEST_START = pd.Timestamp("2021-01-01")
 TEST_END = pd.Timestamp("2026-01-01")   # frozen; move it deliberately, never automatically
@@ -77,6 +78,26 @@ def features(buys: pd.DataFrame, px: pd.DataFrame, spy: pd.Series, asof: pd.Time
     f["momentum"] = rel(np.maximum(i0 - 126, 0), i0)
     f["log_amount"] = np.log(buys.amount_mid.clip(lower=1))
     f["log_delay"] = np.log1p(buys.delay_days)
+    # Max drawdown in the 3 months before entry (deeper drawdown = distressed)
+    # ponytail: loop is unavoidable since each row has a different window, but kept tight
+    _dd_window = 63
+    dd_vals = np.full(len(buys), np.nan)
+    for j in range(len(buys)):
+        c = int(col[j])
+        if c < 0:
+            continue
+        e = int(i0[j]) + 1
+        s = max(e - _dd_window, 0)
+        if e - s < 10:
+            continue
+        segment = arr[s:e, c]
+        valid = np.isfinite(segment) & (segment > 0)
+        if valid.sum() < 10:
+            continue
+        seg = segment[valid]
+        peak = np.maximum.accumulate(seg)
+        dd_vals[j] = float(np.min(seg / peak - 1))
+    f["drawdown_3m"] = dd_vals
     i1 = i0 + HOLD
     done = i1 < len(cal)
     f["excess_6m"] = np.where(done, rel(i0, np.minimum(i1, len(cal) - 1)), np.nan)
@@ -88,14 +109,17 @@ def features(buys: pd.DataFrame, px: pd.DataFrame, spy: pd.Series, asof: pd.Time
 
 def add_crowd(buys: pd.DataFrame, pool: pd.DataFrame) -> pd.Series:
     """Distinct other members disclosing a buy of the same ticker in the prior 30 days."""
-    p = pool[["ticker", "member", "filing_date"]]
-    out = []
-    for tk, g in buys.groupby("ticker"):
-        q = p[p.ticker == tk]
-        for idx, r in g.iterrows():
-            w = q[(q.filing_date <= r.filing_date) & (q.filing_date > r.filing_date - pd.Timedelta(days=30)) & (q.member != r.member)]
-            out.append((idx, w.member.nunique()))
-    return pd.Series(dict(out)).reindex(buys.index).fillna(0)
+    p = pool[["ticker", "member", "filing_date"]].copy()
+    b = buys[["ticker", "member", "filing_date"]].copy()
+    b["_idx"] = buys.index
+    merged = b.merge(p, on="ticker", suffixes=("", "_p"))
+    merged = merged[
+        (merged.filing_date_p <= merged.filing_date)
+        & (merged.filing_date_p > merged.filing_date - pd.Timedelta(days=30))
+        & (merged.member_p != merged.member)
+    ]
+    counts = merged.groupby("_idx").member_p.nunique()
+    return counts.reindex(buys.index).fillna(0)
 
 
 def add_member_odds(df: pd.DataFrame, hist: pd.DataFrame, p: float, k: float, unit_var: float) -> pd.Series:
@@ -131,21 +155,34 @@ def _auc(score: np.ndarray, y: np.ndarray) -> float:
     return float((r[pos].sum() - pos.sum() * (pos.sum() + 1) / 2) / (pos.sum() * (~pos).sum()))
 
 
-def fit(X: pd.DataFrame, y: pd.Series):
+def fit(X: pd.DataFrame, y: pd.Series, method: str = "logistic"):
     mask = X.isna().any(axis=1) | np.isinf(X).any(axis=1)
     X, y = X[~mask], y[~mask]
+    if method == "gbm":
+        from sklearn.ensemble import HistGradientBoostingClassifier
+        from sklearn.calibration import CalibratedClassifierCV
+        base = HistGradientBoostingClassifier(
+            max_iter=200, max_depth=4, learning_rate=0.05, min_samples_leaf=50,
+            l2_regularization=1.0, random_state=42,
+        )
+        # ponytail: isotonic calibration so predict_proba is well-calibrated for the quintile buckets
+        model = CalibratedClassifierCV(base, cv=3, method="isotonic")
+        model.fit(X.to_numpy(), y.astype(int).to_numpy())
+        cols = list(X.columns)
+        predict = lambda Z: pd.Series(model.predict_proba(Z[cols].to_numpy())[:, 1], index=Z.index)  # noqa: E731
+        return model, predict
     mu, sd = X.mean(), X.std(ddof=0).replace(0, 1)
     model = sm.Logit(y.astype(float), sm.add_constant((X - mu) / sd)).fit(disp=0)
     predict = lambda Z: model.predict(sm.add_constant((Z[X.columns] - mu) / sd, has_constant="add"))  # noqa: E731
     return model, predict
 
 
-def backtest(data: pd.DataFrame) -> dict:
+def backtest(data: pd.DataFrame, method: str = "logistic") -> dict:
     """Fit before TRAIN_END, test from TEST_START; report what a 'Buy' rule did."""
     complete = data[data[FEATURES].notna().all(axis=1)]
     train = complete[(complete.entry_date < TRAIN_END) & complete.excess_6m.notna()]
     test = complete[(complete.entry_date >= TEST_START) & (complete.entry_date < TEST_END) & complete.excess_6m.notna()]
-    model, predict = fit(train[FEATURES], train.excess_6m > 0)
+    model, predict = fit(train[FEATURES], train.excess_6m > 0, method=method)
     cut = float(np.quantile(predict(train), 1 - TOP_SHARE))
     p_test = predict(test)
     buy = p_test >= cut
@@ -153,14 +190,13 @@ def backtest(data: pd.DataFrame) -> dict:
     top_mu, top_t, months = _clustered(test.excess_6m[buy], month[buy])
     rest_mu, rest_t, _ = _clustered(test.excess_6m[~buy], month[~buy])
     all_mu, all_t, _ = _clustered(test.excess_6m, month)
-    # Calibration: predicted probability vs realized hit rate, by quintile.
     q = pd.qcut(p_test, 5, labels=False, duplicates="drop")
     calib = [{"predicted": float(p_test[q == i].mean()), "realized": float((test.excess_6m[q == i] > 0).mean()),
               "mean_excess_6m": float(test.excess_6m[q == i].mean()), "n": int((q == i).sum())} for i in sorted(set(q))]
     report = {
         "train": {"n": int(len(train)), "end": str(TRAIN_END.date())},
         "test": {"n": int(len(test)), "start": str(TEST_START.date()), "end": str(TEST_END.date()), "months": months},
-        "coefficients": {k: {"coef": float(v), "t": float(model.tvalues[k])} for k, v in model.params.items()},
+        "method": method,
         "auc_test": _auc(p_test.to_numpy(), (test.excess_6m > 0).to_numpy()),
         "buy_threshold": cut,
         "buy_group": {"n": int(buy.sum()), "mean_excess_6m": top_mu, "t": top_t,
@@ -171,6 +207,8 @@ def backtest(data: pd.DataFrame) -> dict:
         "calibration": calib,
         "validated": bool(top_mu > 0 and top_t >= 2.0),
     }
+    if method == "logistic":
+        report["coefficients"] = {k: {"coef": float(v), "t": float(model.tvalues[k])} for k, v in model.params.items()}
     return report, predict
 
 
@@ -495,9 +533,17 @@ def build(asof: pd.Timestamp | None = None, news: bool = True) -> dict:
         "counts": {k_: sum(r["rec"] == k_ for r in rows) for k_ in order},
         "rows": rows,
     }
+    def _finite(obj):
+        if isinstance(obj, dict):
+            return {k: _finite(v) for k, v in obj.items()}
+        if isinstance(obj, list):
+            return [_finite(v) for v in obj]
+        if isinstance(obj, float) and not np.isfinite(obj):
+            return None
+        return obj
+
     OUT.mkdir(parents=True, exist_ok=True)
-    clean = json.loads(json.dumps(out, default=float).replace("NaN", "null"))
-    (OUT / "recs.json").write_text(json.dumps(clean, separators=(",", ":")))
+    (OUT / "recs.json").write_text(json.dumps(_finite(out), separators=(",", ":"), allow_nan=False))
     return out
 
 
@@ -511,6 +557,8 @@ if __name__ == "__main__":
                   [n["title"][:50] for n in r["news"]][:1])
         raise SystemExit
     data, _, _ = history()
-    bt, _ = backtest(data.dropna(subset=FEATURES))
-    print(json.dumps({k: v for k, v in bt.items() if k != "calibration"}, indent=1, default=float))
-    print("calibration:", [(round(c["predicted"], 3), round(c["realized"], 3)) for c in bt["calibration"]])
+    for method in ("gbm", "logistic"):
+        bt, _ = backtest(data.dropna(subset=FEATURES), method=method)
+        print(f"\n=== {method.upper()} ===")
+        print(json.dumps({k: v for k, v in bt.items() if k != "calibration"}, indent=1, default=float))
+        print("calibration:", [(round(c["predicted"], 3), round(c["realized"], 3)) for c in bt["calibration"]])
