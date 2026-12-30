@@ -60,7 +60,7 @@
               :label="r.rec === 'buy' ? 'BUY' : 'WATCH'" size="sm" />
             <span class="font-semibold text-ink-gray-9 w-16 shrink-0">{{ r.ticker }}</span>
             <span class="text-sm text-ink-gray-6 truncate">{{ r.member }}</span>
-            <span class="ml-auto text-sm text-ink-gray-5 whitespace-nowrap font-mono">{{ r.amount_raw }}</span>
+            <span class="ml-auto text-sm whitespace-nowrap"><LivePrice :ticker="r.ticker" :backend-price="r.current_price" /></span>
           </li>
         </ul>
         <div v-if="buys.length + watches.length > 10" class="mt-2 text-sm text-ink-gray-5">
@@ -125,11 +125,13 @@
         <table class="mt-2 w-full text-sm">
           <thead><tr class="text-left text-xs text-ink-gray-5 border-b border-outline-gray-2">
             <th class="py-1.5 font-normal">Ticker</th><th class="py-1.5 font-normal">Company</th>
+            <th class="py-1.5 font-normal text-right">Price</th>
             <th class="py-1.5 font-normal text-right">Members</th></tr></thead>
           <tbody>
             <tr v-for="t in s.most_bought.slice(0, 8)" :key="t.ticker" class="border-b border-outline-gray-1">
               <td class="py-1.5 font-medium">{{ t.ticker }}</td>
               <td class="py-1.5 text-ink-gray-6 truncate max-w-[12rem]">{{ t.name }}</td>
+              <td class="py-1.5 text-right"><LivePrice :ticker="t.ticker" /></td>
               <td class="py-1.5 text-right num">{{ t.members }}</td>
             </tr>
           </tbody>
@@ -142,7 +144,7 @@
             <span :class="t.side === 'buy' ? 'text-ink-green-6' : 'text-ink-red-6'" class="text-xs font-mono">{{ t.side === 'buy' ? '▲' : '▼' }}</span>
             <span class="font-medium w-12 shrink-0">{{ t.ticker }}</span>
             <router-link :to="`/members/${t.member_id}`" class="truncate text-ink-gray-6 hover:underline">{{ t.member }}</router-link>
-            <span class="ml-auto text-xs text-ink-gray-5 whitespace-nowrap">{{ t.amount_raw }}</span>
+            <span class="ml-auto text-xs whitespace-nowrap"><LivePrice :ticker="t.ticker" /></span>
           </li>
         </ul>
         <div class="mt-2"><router-link to="/trades" class="text-sm text-ink-blue-link hover:underline">All trades →</router-link></div>
@@ -159,6 +161,7 @@ import GrowthChart from '../components/GrowthChart.vue'
 import ErrorState from '../components/ErrorState.vue'
 import { getAgents, getRecs, getSummary } from '../lib/data'
 import { date, excessClass, num, pct, signedPct, tstat, usd } from '../lib/format'
+import LivePrice from '../components/LivePrice.vue'
 
 const s = ref(null)
 const recs = ref(null)

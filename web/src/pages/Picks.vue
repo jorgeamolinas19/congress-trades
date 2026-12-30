@@ -83,8 +83,8 @@
               <div class="text-sm text-ink-gray-5 flex items-center justify-end gap-1">
                 Current price
                 <button class="text-ink-blue-link hover:text-ink-blue-6 p-0.5" title="Refresh price"
-                  @click.stop="refreshPrice(r)" :disabled="r._refreshing">
-                  <svg :class="['w-3.5 h-3.5', r._refreshing && 'animate-spin']" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  @click.stop="refreshPrice(r)" :disabled="isRefreshing(r.ticker)">
+                  <svg :class="['w-3.5 h-3.5', isRefreshing(r.ticker) && 'animate-spin']" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
                   </svg>
                 </button>
@@ -148,6 +148,7 @@ import EmptyState from '../components/EmptyState.vue'
 import ErrorState from '../components/ErrorState.vue'
 import { risk, sizeTrade, TOLERANCES } from '../lib/risk'
 import { date, num, pct, signedPct, usd } from '../lib/format'
+import { getPrice, refreshPrice as doRefresh, isRefreshing } from '../lib/prices'
 
 const REC = {
   buy: { label: 'Buy', theme: 'green', variant: 'solid' },
@@ -205,12 +206,9 @@ const totalRisk = computed(() => {
 })
 const optionText = (o) => [o.type, o.strike ? `$${o.strike} strike` : null, o.expiry ? `exp ${o.expiry}` : null].filter(Boolean).join(' · ')
 
-// Live price: show backend price, allow client-side refresh via Yahoo Finance chart API.
-const livePrices = ref({})
 function livePrice(r) {
   if (!r.ticker) return null
-  if (livePrices.value[r.ticker] !== undefined) return livePrices.value[r.ticker]
-  return r.current_price ?? null
+  return getPrice(r.ticker) ?? r.current_price ?? null
 }
 function priceChange(r) {
   const cur = livePrice(r)
@@ -218,18 +216,7 @@ function priceChange(r) {
   if (!cur || !at || at <= 0) return null
   return cur / at - 1
 }
-async function refreshPrice(r) {
-  if (!r.ticker || r._refreshing) return
-  r._refreshing = true
-  try {
-    const resp = await fetch(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(r.ticker)}?range=1d&interval=1d`)
-    if (!resp.ok) throw new Error()
-    const j = await resp.json()
-    const price = j.chart?.result?.[0]?.meta?.regularMarketPrice
-    if (price) livePrices.value[r.ticker] = price
-  } catch { /* Yahoo may block from browser — keep backend price */ }
-  r._refreshing = false
-}
+function refreshPrice(r) { if (r.ticker) doRefresh(r.ticker) }
 
 // "Still actionable?" verdict based on price move, confidence, and filing age.
 function verdict(r) {

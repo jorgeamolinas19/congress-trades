@@ -60,7 +60,9 @@
           <div class="flex flex-wrap items-start gap-x-4 gap-y-2">
             <Badge :theme="RATING[x.rating]?.theme || 'gray'" :variant="RATING[x.rating]?.variant || 'subtle'" size="lg" :label="x.error ? 'Stopped' : x.rating" />
             <div class="min-w-0">
-              <div class="font-semibold text-ink-gray-9">{{ x.ticker }} <span class="font-normal text-ink-gray-6">{{ x.name }}</span></div>
+              <div class="font-semibold text-ink-gray-9">{{ x.ticker }} <span class="font-normal text-ink-gray-6">{{ x.name }}</span>
+                <span class="ml-2 text-base font-normal"><LivePrice :ticker="x.ticker" /></span>
+              </div>
               <div class="text-sm text-ink-gray-6">
                 <router-link :to="`/members/${x.member_id}`" class="hover:underline">{{ x.member }}</router-link>
                 bought {{ x.amount_raw }}, disclosed {{ date(x.filing_date) }} · analyzed as of {{ date(x.data_date) }}
@@ -152,6 +154,7 @@ import GrowthChart from '../components/GrowthChart.vue'
 import EmptyState from '../components/EmptyState.vue'
 import ErrorState from '../components/ErrorState.vue'
 import { date, excessClass, pct, signedPct, usd } from '../lib/format'
+import LivePrice from '../components/LivePrice.vue'
 
 const RATING = {
   Buy: { theme: 'green', variant: 'solid' }, Overweight: { theme: 'green', variant: 'subtle' },

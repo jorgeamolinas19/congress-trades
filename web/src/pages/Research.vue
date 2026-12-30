@@ -47,6 +47,7 @@
               <div class="min-w-0">
                 <div class="font-semibold text-ink-gray-9">{{ d.ticker }}
                   <span v-if="d.name" class="font-normal text-ink-gray-6">{{ d.name }}</span>
+                  <span class="ml-2 text-base font-normal"><LivePrice :ticker="d.ticker" /></span>
                 </div>
                 <div class="text-sm text-ink-gray-5">
                   Analyzed {{ d.run_at }}
@@ -85,7 +86,7 @@
               :label="d.rating" size="sm" />
             <span class="font-semibold text-ink-gray-9 w-16 shrink-0">{{ d.ticker }}</span>
             <span class="text-sm text-ink-gray-6 truncate">{{ d.member }}</span>
-            <span class="ml-auto text-sm text-ink-gray-5">{{ d.run_at?.slice(0, 10) }}</span>
+            <span class="ml-auto text-sm whitespace-nowrap"><LivePrice :ticker="d.ticker" /></span>
           </li>
         </ul>
       </section>
@@ -101,6 +102,7 @@ import StatTile from '../components/StatTile.vue'
 import ErrorState from '../components/ErrorState.vue'
 import { getAgents } from '../lib/data'
 import { excessClass, pct, signedPct } from '../lib/format'
+import LivePrice from '../components/LivePrice.vue'
 
 const ag = ref(null)
 const error = ref('')

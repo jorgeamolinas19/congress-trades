@@ -25,6 +25,7 @@
             <th class="px-3 py-2 text-left font-medium">Stock</th>
             <th class="px-3 py-2 text-left font-medium">Type</th>
             <th class="px-3 py-2 text-left font-medium hidden md:table-cell">Amount</th>
+            <th class="px-3 py-2 text-right font-medium hidden sm:table-cell">Price</th>
             <th class="px-3 py-2 text-left font-medium hidden md:table-cell">Traded</th>
             <th class="px-3 py-2 text-right font-medium" title="Based on your risk settings above">Max to put in</th>
             <th class="px-3 py-2 text-left font-medium hidden lg:table-cell">Filing</th>
@@ -41,6 +42,7 @@
               <div class="text-sm text-ink-gray-5 truncate max-w-[14rem]">{{ t.asset_name }}</div></td>
             <td class="px-3 py-2"><Badge :theme="t.side === 'buy' ? 'blue' : 'gray'" :label="t.side === 'buy' ? 'Buy' : 'Sell'" /></td>
             <td class="px-3 py-2 text-sm text-ink-gray-7 whitespace-nowrap hidden md:table-cell">{{ t.amount_raw }}</td>
+            <td class="px-3 py-2 text-right whitespace-nowrap hidden sm:table-cell"><LivePrice :ticker="t.ticker" /></td>
             <td class="px-3 py-2 whitespace-nowrap num hidden md:table-cell">{{ date(t.tx_date) }}
               <span class="text-sm" :class="t.delay_days > 45 ? 'text-ink-amber-7' : 'text-ink-gray-5'">({{ t.delay_days }}d{{ t.delay_days > 45 ? ', late' : '' }})</span></td>
             <td class="px-3 py-2 text-right num whitespace-nowrap" :title="size(t).reason">{{ size(t).short }}</td>
@@ -67,6 +69,7 @@ import ErrorState from '../components/ErrorState.vue'
 import { getMembers, getSummary } from '../lib/data'
 import { sizeTrade } from '../lib/risk'
 import { date, memberTag, num } from '../lib/format'
+import LivePrice from '../components/LivePrice.vue'
 
 const route = useRoute()
 const router = useRouter()

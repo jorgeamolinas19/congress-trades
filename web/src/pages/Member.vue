@@ -100,6 +100,7 @@
               <th class="px-3 py-2 text-left font-medium">Stock</th>
               <th class="px-3 py-2 text-left font-medium">Type</th>
               <th class="px-3 py-2 text-left font-medium hidden md:table-cell">Amount</th>
+              <th class="px-3 py-2 text-right font-medium hidden sm:table-cell">Price</th>
               <th class="px-3 py-2 text-right font-medium" title="Stock return over the 6 months after the trade, minus SPY">6 mo vs SPY</th>
               <th class="px-3 py-2 text-right font-medium hidden md:table-cell" title="Based on your risk settings in the calculator above">Max to put in</th>
               <th class="px-3 py-2 text-left font-medium hidden lg:table-cell">Filing</th>
@@ -119,6 +120,7 @@
               <td class="px-3 py-2"><Badge :theme="t.side === 'buy' ? 'blue' : 'gray'" :label="t.side === 'buy' ? 'Buy' : 'Sell'" />
                 <div v-if="t.owner && t.owner !== 'Self'" class="text-xs text-ink-gray-5 mt-0.5">{{ t.owner }}</div></td>
               <td class="px-3 py-2 text-sm text-ink-gray-7 whitespace-nowrap hidden md:table-cell">{{ t.amount_raw }}</td>
+              <td class="px-3 py-2 text-right whitespace-nowrap hidden sm:table-cell"><LivePrice :ticker="t.ticker" /></td>
               <td class="px-3 py-2 text-right num whitespace-nowrap" :class="excessClass(t.trade_excess_6m)"
                 :title="t.side === 'sell' ? 'For a sale, a negative number means the stock fell behind SPY after they sold' : ''">
                 {{ signedPct(t.trade_excess_6m) }}<span v-if="t.trade_excess_6m !== null && !t.trade_complete" class="text-xs text-ink-gray-5"> so far</span>
@@ -171,6 +173,7 @@ import ErrorState from '../components/ErrorState.vue'
 import { getMember, getSummary } from '../lib/data'
 import { date, excessClass, money, num, pct, signedPct, tstat } from '../lib/format'
 import { sizeTrade } from '../lib/risk'
+import LivePrice from '../components/LivePrice.vue'
 
 const props = defineProps({ id: { type: String, required: true } })
 const route = useRoute()
