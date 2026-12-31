@@ -110,6 +110,29 @@
         <EmptyState v-else title="No closed paper trades yet" hint="Trades close on their target, their stop, or after about four weeks." />
       </div>
 
+      <section v-else-if="tab === 'day'" class="space-y-4">
+        <EmptyState v-if="!day" title="No day-trading results yet" hint="They appear after the next update." />
+        <template v-else>
+          <p class="text-sm text-ink-gray-7 max-w-3xl">Two fixed rules that buy and sell the same day, scored on real 5-minute prices after each close.
+            They trade stocks and funds, not options, and use no AI. Paper only: a rule has to make money on average over at least
+            {{ day.min_live_days }} live days, by more than luck explains (t ≥ {{ day.min_t }}), and in the replay too.</p>
+          <div v-for="r in day.rules" :key="r.key" class="rounded-lg border border-outline-gray-2 p-4 space-y-3">
+            <div class="flex flex-wrap items-center gap-2">
+              <h2 class="text-lg font-semibold text-ink-gray-9">{{ r.name }}</h2>
+              <Badge :theme="r.passed ? 'green' : 'amber'" :label="r.passed ? 'Passed' : 'Not proven'" />
+            </div>
+            <p class="text-sm text-ink-gray-7">{{ r.how }}</p>
+            <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+              <StatTile :label="`Live since ${date(day.live_from)}`" v-bind="dayResult(r.live)" />
+              <StatTile label="Replay of earlier days" v-bind="dayResult(r.replay)" />
+              <StatTile label="Replay: trades won" :value="r.replay.trades ? pct(r.replay.win_rate, 0) : '—'" />
+              <StatTile label="Replay: worst day" :value="r.replay.days ? signedPct(r.replay.worst_day) : '—'" />
+            </div>
+          </div>
+          <p class="text-sm text-ink-gray-5">Totals are after estimated trading costs, with no borrowed money.</p>
+        </template>
+      </section>
+
       <section v-else class="space-y-6">
         <div class="overflow-x-auto rounded-lg border border-outline-gray-2">
           <table class="w-full text-base">
@@ -167,7 +190,7 @@ import RiskSettings from '../components/RiskSettings.vue'
 import LivePrice from '../components/LivePrice.vue'
 import EmptyState from '../components/EmptyState.vue'
 import ErrorState from '../components/ErrorState.vue'
-import { getOptions } from '../lib/data'
+import { getIntraday, getOptions } from '../lib/data'
 import { sizeContracts } from '../lib/risk'
 import { date, excessClass, num, pct, signedPct, usd2 } from '../lib/format'
 
@@ -185,16 +208,24 @@ const result = (g, k) => ({
   sub: g.n ? `${g.n} trades over ${g.days} ${g.days === 1 ? 'day' : 'days'}, ${g.open} open` : 'No trades yet',
 })
 
+const dayResult = (r) => ({
+  value: r.days ? signedPct(r.total) : '—', valueClass: r.days ? excessClass(r.total) : 'text-ink-gray-5',
+  sub: r.days ? `${r.trades} trades over ${r.days} ${r.days === 1 ? 'day' : 'days'}` : 'No trades yet',
+})
+
 const d = ref(null)
+const day = ref(null)
 const error = ref('')
 const tab = ref('ideas')
 onMounted(async () => {
+  getIntraday().then((x) => { day.value = x }).catch(() => {})
   try { d.value = await getOptions() } catch (e) { error.value = 'The options desk has no data yet. It appears after the next update.' }
 })
 
 const tabs = computed(() => [
   { label: `Ideas (${d.value.ideas.length})`, value: 'ideas' }, { label: `Open (${d.value.open.length})`, value: 'open' },
   { label: `Closed (${d.value.record.n})`, value: 'closed' }, { label: 'Track record', value: 'record' },
+  { label: 'Day trading', value: 'day' },
 ])
 const nPassed = computed(() => d.value.setups.filter((s) => s.backtest?.passed).length)
 const skipped = computed(() => Object.entries(d.value.funnel.dropped || {}).map(([k, n]) => `${n} ${k}`).join(', '))

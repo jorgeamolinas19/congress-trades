@@ -13,7 +13,7 @@ import time
 
 import pandas as pd
 
-from . import agents, clean, dataset, notify, options, other_assets, prices, recs, scrape_house, scrape_senate, site_data, study, watchlist
+from . import agents, clean, dataset, intraday, notify, options, other_assets, prices, recs, scrape_house, scrape_senate, site_data, study, watchlist
 from .config import PROCESSED
 from .factors import load_factors
 
@@ -83,6 +83,12 @@ def main() -> None:
         print(f"    {res}", flush=True)
     except Exception as e:  # noqa: BLE001
         print(f"    options desk failed ({type(e).__name__}: {e}); the rest of the update is unaffected", flush=True)
+
+    try:
+        res = step("Day-trading test", intraday.run_daily)
+        print(f"    {res}", flush=True)
+    except Exception as e:  # noqa: BLE001
+        print(f"    day-trading test failed ({type(e).__name__}: {e}); the rest of the update is unaffected", flush=True)
 
     # The agent desk is optional and paid; whatever goes wrong there must not stop the update.
     try:
