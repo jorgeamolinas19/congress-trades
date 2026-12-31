@@ -111,7 +111,7 @@
 
     <!-- Budget + Edge tracker row -->
     <div v-if="ag" class="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
-      <StatTile v-if="ag.budget" label="LLM budget (this month)"
+      <StatTile v-if="ag.budget" :label="`LLM budget (${ag.budget.period ?? 'this month'})`"
         :value="`${usd(ag.budget.spent)} / ${usd(ag.budget.cap)}`"
         :sub="`${ag.budget.runs} analyses · ~${usd(ag.budget.est_run)} each`" />
       <StatTile v-if="edge" label="Edge tracker"

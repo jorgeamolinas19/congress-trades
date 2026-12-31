@@ -188,9 +188,23 @@ def estimate_run_cost(state: dict) -> float:
     return min(MAX_RUN_USD, max(recent) * 1.2) if recent else DEFAULT_RUN_ESTIMATE
 
 
+def in_trial(now: pd.Timestamp) -> bool:
+    return pd.Timestamp(options.TRIAL["start"]) <= now < pd.Timestamp(options.TRIAL["spend_until"])
+
+
+def budget_left(state: dict, now: pd.Timestamp) -> float:
+    if in_trial(now):
+        return options.TRIAL["cap_usd"] - state.get("trial_usd", 0.0)
+    return MONTHLY_CAP_USD * HARD_STOP - month_spent(state, now)
+
+
 def can_run(state: dict, now: pd.Timestamp, est: float, cap: float = MONTHLY_CAP_USD) -> tuple[bool, str]:
     """Whether another analysis fits: inside the hard stop, and not ahead of an
-    even spend across the month (one run is always allowed if the budget has room)."""
+    even spend across the month (one run is always allowed if the budget has room).
+    The options trial has its own total and no pacing; its spend still lands in the month's ledger."""
+    if in_trial(now):
+        left = budget_left(state, now)
+        return (True, "") if est <= left else (False, f"trial budget: ${left:.2f} left of ${options.TRIAL['cap_usd']:.2f}")
     spent = month_spent(state, now)
     if spent + est > cap * HARD_STOP:
         return False, f"monthly budget: ${spent:.2f} spent of ${cap:.2f}, next run needs about ${est:.2f}"
@@ -204,6 +218,8 @@ def can_run(state: dict, now: pd.Timestamp, est: float, cap: float = MONTHLY_CAP
 def add_to_ledger(state: dict, now: pd.Timestamp, usd: float, tokens_in: int, tokens_out: int, runs: int = 1) -> None:
     m = state["ledger"].setdefault(month_key(now), {"usd": 0.0, "runs": 0, "tokens_in": 0, "tokens_out": 0})
     m["usd"] = round(m["usd"] + usd, 6)
+    if in_trial(now):
+        state["trial_usd"] = round(state.get("trial_usd", 0.0) + usd, 6)
     m["runs"] += runs
     m["tokens_in"] += int(tokens_in)
     m["tokens_out"] += int(tokens_out)
@@ -277,13 +293,13 @@ def select_watchlist_candidates(state: dict, data_date, held: set[str],
     return out[:limit]
 
 
-def plan_runs(by_source: dict[str, list[dict]], state: dict, data_date) -> list[dict]:
+def plan_runs(by_source: dict[str, list[dict]], state: dict, data_date, slots: dict[str, int] = SLOTS) -> list[dict]:
     """Today's analyses: each source up to its slots, taken in turn so that a
     budget stop cuts every source evenly. Slots already used for this market day
     count, so a second run the same day spends nothing extra."""
     date = pd.Timestamp(data_date).strftime("%Y-%m-%d")
     used = Counter(d.get("source", "congress") for d in state["decisions"] if d["data_date"] == date)
-    queues = [by_source.get(s, [])[:max(0, n - used[s])] for s, n in SLOTS.items()]
+    queues = [by_source.get(s, [])[:max(0, n - used[s])] for s, n in slots.items()]
     out, seen = [], set()
     for r in filter(None, chain.from_iterable(zip_longest(*queues))):
         if r["ticker"] not in seen:
@@ -622,7 +638,8 @@ def export(state: dict, closes: pd.DataFrame, now: pd.Timestamp, note: str = "")
     acc = simulate_accounts(state, closes)
     est = estimate_run_cost(state)
     ok, why = can_run(state, now, est)
-    spent = month_spent(state, now)
+    trial = in_trial(now)
+    spent = state.get("trial_usd", 0.0) if trial else month_spent(state, now)
     led = state["ledger"].get(month_key(now), {"runs": 0, "tokens_in": 0, "tokens_out": 0})
     outcomes = {**acc["agents"]["outcomes"]}
     decisions = []
@@ -648,7 +665,8 @@ def export(state: dict, closes: pd.DataFrame, now: pd.Timestamp, note: str = "")
                   "hold_days": RULES.hold_days, "slippage": RULES.slippage},
         "models": dict(MODELS), "note": note,
         "lessons": len(state.get("lessons", [])),
-        "budget": {"cap": MONTHLY_CAP_USD, "month": month_key(now), "spent": round(spent, 4), "runs": led.get("runs", 0),
+        "budget": {"cap": options.TRIAL["cap_usd"] if trial else MONTHLY_CAP_USD,
+                   "period": "options trial" if trial else "this month", "month": month_key(now), "spent": round(spent, 4), "runs": led.get("runs", 0),
                    "tokens_in": led.get("tokens_in", 0), "tokens_out": led.get("tokens_out", 0),
                    "est_run": round(est, 4), "can_run": ok, "paused_because": "" if ok else why},
         "accounts": {"agents": {**paper.summarize(acc["agents"], RULES.start_cash),
@@ -704,7 +722,7 @@ def run_daily(picks: dict | None, closes: pd.DataFrame | None = None, now: pd.Ti
             "congress": select_candidates(rows, state, data_date, held, closed_ids),
             "options": options.agent_rows(book),
             "watchlist": select_watchlist_candidates(state, data_date, held, closed_ids),
-        }, state, data_date)
+        }, state, data_date, {**SLOTS, "options": options.TRIAL["reviews_per_day"]} if in_trial(now) else SLOTS)
         failures = 0
         for row in all_candidates:
             est = estimate_run_cost(state)
@@ -715,8 +733,7 @@ def run_daily(picks: dict | None, closes: pd.DataFrame | None = None, now: pd.Ti
             if time.time() - started > max_runtime_s:
                 note = "Stopped early: the daily time limit was reached."
                 break
-            remaining = MONTHLY_CAP_USD * HARD_STOP - month_spent(state, now)
-            dec = analyze(row, data_date, acc["agents"], max_usd=min(MAX_RUN_USD, remaining), state=state)
+            dec = analyze(row, data_date, acc["agents"], max_usd=min(MAX_RUN_USD, budget_left(state, now)), state=state)
             if dec["error"]:
                 state["errors"] = (state["errors"] + [{"at": dec["run_at"], "ticker": dec["ticker"], "error": dec["error"]}])[-50:]
             if is_infrastructure_failure(dec):

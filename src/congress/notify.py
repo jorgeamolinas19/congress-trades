@@ -90,7 +90,7 @@ def _agents_section(data: dict) -> str:
 
     budget = data.get("budget", {})
     if budget:
-        lines.append(f"\nBudget: ${budget.get('spent', 0):.2f} / ${budget.get('cap', 0):.0f} this month")
+        lines.append(f"\nBudget: ${budget.get('spent', 0):.2f} / ${budget.get('cap', 0):.0f} ({budget.get('period', 'this month')})")
     return "\n".join(lines)
 
 

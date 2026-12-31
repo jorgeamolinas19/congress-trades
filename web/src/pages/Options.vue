@@ -16,6 +16,24 @@
         </template>
       </Alert>
 
+      <section v-if="d.trial" class="rounded-lg border border-outline-gray-2 p-4 space-y-3">
+        <div class="flex flex-wrap items-center gap-2">
+          <h2 class="text-lg font-semibold text-ink-gray-9">Live test: {{ date(d.trial.start) }} to {{ date(d.trial.end) }}</h2>
+          <Badge :theme="VERDICT[d.trial.verdict][0]" :label="VERDICT[d.trial.verdict][1]" />
+        </div>
+        <p class="text-sm text-ink-gray-7">{{ STAGE[d.trial.stage] }} Agents review up to {{ d.trial.reviews_per_day }} ideas a day. The question is
+          whether the ideas they agree with make money, beat the other ideas, and beat owning the shares.</p>
+        <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          <StatTile label="Agents agreed" v-bind="result(d.trial.agree, 'mean_pnl')" />
+          <StatTile label="Same ideas in shares" v-bind="result(d.trial.agree, 'shares')" />
+          <StatTile label="All other ideas" v-bind="result(d.trial.other, 'mean_pnl')" />
+          <StatTile label="Every trade in the test" v-bind="result(d.trial.all, 'mean_pnl')" />
+        </div>
+        <p class="text-sm text-ink-gray-5">Ahead means the agreed ideas made money, beat the shares and beat the other ideas. Behind means they failed all three. At least
+          {{ d.trial.min_trades }} agreed trades are needed to say either. One week of trades that move together can easily be luck, so
+          this result alone does not turn an idea into a real-money trade.</p>
+      </section>
+
       <section class="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <StatTile label="New ideas" :value="d.ideas.length" :sub="d.funnel.date ? `Screened ${date(d.funnel.date)}` : 'No screen yet'" />
         <StatTile label="Open paper trades" :value="d.open.length" :sub="openSub" />
@@ -156,6 +174,16 @@ import { date, excessClass, num, pct, signedPct, usd2 } from '../lib/format'
 const EXIT = { target: 'Hit target', stop: 'Hit stop', time: 'Time limit', expired: 'Expired' }
 const STRUCT = { Calllong: 'Buy a call', Callspread: 'Call spread', Putlong: 'Buy a put', Putspread: 'Put spread' }
 const GROUPS = [['agree', 'Agents agreed'], ['disagree', 'Agents did not agree'], ['unreviewed', 'Not reviewed']]
+const VERDICT = { too_few: ['gray', 'Too few trades yet'], ahead: ['green', 'Ahead so far'], behind: ['red', 'Behind so far'], mixed: ['amber', 'Mixed so far'] }
+const STAGE = {
+  running: 'New trades are still being added. Open trades count at what they would sell for now, after costs.',
+  following: 'No new trades are being added. The open ones are followed until they close.',
+  final: 'Every trade in the test has closed.',
+}
+const result = (g, k) => ({
+  value: g.n ? signedPct(g[k]) : '—', valueClass: g.n ? excessClass(g[k]) : 'text-ink-gray-5',
+  sub: g.n ? `${g.n} trades over ${g.days} ${g.days === 1 ? 'day' : 'days'}, ${g.open} open` : 'No trades yet',
+})
 
 const d = ref(null)
 const error = ref('')

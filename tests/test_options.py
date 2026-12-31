@@ -144,3 +144,40 @@ def test_agent_rating_attaches_closes_into_a_lesson_and_stays_out_of_the_stock_a
     (lesson,) = o.lessons(book, set())
     assert "agents rated Buy" in lesson["lesson"] and "WIN" in lesson["lesson"]
     assert o.lessons(book, {t["id"]}) == []
+
+
+def trial_trade(pnl, agrees, day="2027-01-05", status="open", move=0.0):
+    x = {"pnl_pct": pnl, "spot": 100 + move, "date": day}
+    return {"status": status, "agent": None if agrees is None else {"agrees": agrees}, "mark": x, "exit": x,
+            "entry": {"date": day, "spot": 100.0, "cost": 5.0, "delta": 0.5}}
+
+
+def test_trial_verdict_needs_enough_trades_and_all_three_comparisons():
+    rest = [trial_trade(-0.1, False), trial_trade(-0.1, None, status="closed")]
+    verdict = lambda ts: o.trial(ts, "2027-01-06")["verdict"]
+    assert verdict([trial_trade(0.3, True)] * 9 + rest) == "too_few"
+    assert verdict([trial_trade(0.3, True)] * 10) == "too_few"                      # nothing to compare with
+    assert verdict([trial_trade(0.3, True)] * 10 + rest) == "ahead"
+    assert verdict([trial_trade(0.3, True, move=5)] * 10 + rest) == "mixed"         # shares made 50%
+    assert verdict([trial_trade(-0.3, True)] * 10 + rest) == "behind"
+
+
+def test_trial_counts_only_trades_entered_in_the_window_and_follows_them_to_the_close():
+    late = trial_trade(9.0, True, day="2027-01-11")
+    r = o.trial([trial_trade(0.1, True), late, {"status": "pending", "agent": None}], "2027-01-08")
+    assert r["all"]["n"] == 1 and r["stage"] == "running"
+    assert o.trial([trial_trade(0.1, True)], "2027-01-09")["stage"] == "following"
+    assert o.trial([trial_trade(0.1, True, status="closed")], "2027-01-09")["stage"] == "final"
+
+
+def test_trial_budget_is_a_hard_total_that_ends_by_itself():
+    ts, s = pd.Timestamp, agents.new_state()
+    agents.add_to_ledger(s, ts("2026-12-30 09:00"), 9.0, 1, 1)                       # before the trial: not counted
+    agents.add_to_ledger(s, ts("2026-12-31 22:00"), 0.5, 1, 1)
+    agents.add_to_ledger(s, ts("2027-01-04 22:00"), 14.5, 1, 1)
+    assert agents.can_run(s, ts("2027-01-05 12:00"), 0.5)[0]                         # past $15, inside the trial's $20
+    assert agents.budget_left(s, ts("2027-01-05 12:00")) == pytest.approx(5.0)
+    assert not agents.can_run(s, ts("2027-01-05 12:00"), 5.01)[0]
+    for outside in ("2026-12-30 23:00", "2027-01-08 21:30"):
+        assert not agents.in_trial(ts(outside))
+    assert "monthly budget" in agents.can_run(s, ts("2027-01-08 21:30"), 0.1)[1]     # the $15 month is back in force

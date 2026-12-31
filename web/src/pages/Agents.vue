@@ -30,7 +30,7 @@
           :sub="`${signedPct(s.return)} · ${s.n_closed} closed, ${s.n_open} open`" :value-class="excessClass(s.return)" />
         <StatTile label="SPY, same days" :value="d.accounts.spy.value ? usd(d.accounts.spy.value) : '—'"
           :sub="signedPct(d.accounts.spy.return)" />
-        <StatTile label="LLM budget this month" :value="`${usd(d.budget.spent)} / ${usd(d.budget.cap)}`"
+        <StatTile :label="`LLM budget (${d.budget.period ?? 'this month'})`" :value="`${usd(d.budget.spent)} / ${usd(d.budget.cap)}`"
           :sub="`${d.budget.runs} ${d.budget.runs === 1 ? 'analysis' : 'analyses'} · about ${usd(d.budget.est_run)} each`" />
       </section>
 
@@ -141,7 +141,7 @@
           <li>A Sell or Underweight closes the position if held; Hold does nothing.</li>
           <li>Every trade fills at the <strong>close of the first trading day after</strong> the analysis date, so a call never uses prices it could already see, with {{ pct(d.rules.slippage, 1) }} slippage against you.</li>
           <li>Positions close automatically {{ d.rules.hold_days }} trading days after entry.</li>
-          <li>Models: {{ d.models.quick }} (analysts and debaters), {{ d.models.deep }} (managers). Costs are estimated from list prices plus 25% and capped at {{ usd(d.budget.cap) }} a month.</li>
+          <li>Models: {{ d.models.quick }} (analysts and debaters), {{ d.models.deep }} (managers). Costs are estimated from list prices plus 25% and capped at {{ usd(d.budget.cap) }} ({{ d.budget.period ?? 'this month' }}).</li>
           <li>Each analysis is told what the paper account already holds, so it can tell adding to a position from opening one.</li>
         </ul>
       </details>

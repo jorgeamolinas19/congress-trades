@@ -41,6 +41,11 @@ MIN_HOLD = 8               # trading days available before earnings, or the idea
 STALE_DAYS = 5             # an idea that can't be filled within this many days is dropped
 MIN_CLOSED, MIN_ENTRY_DAYS = 30, 10
 IV_RANK_DAYS = 60
+# One-week live test, rules fixed before its first fill. Trades ENTERED from start to end count and are
+# followed until they close. Agent spending is raised until `spend_until` (UTC): ideas from the last
+# day's close would fill after the test. agents.py applies the budget and the extra reviews.
+TRIAL = {"start": "2026-12-31", "end": "2027-01-08", "spend_until": "2027-01-08 20:00", "cap_usd": 20.0,
+         "reviews_per_day": 20, "min_trades": 10}
 # Always snapshotted, so their implied-volatility history has no gaps.
 CORE = ["AAPL", "ABBV", "ADBE", "AMD", "AMZN", "AVGO", "BA", "BAC", "C", "CAT", "COST", "CRM", "CSCO", "CVX", "DIS",
         "GE", "GOOGL", "GS", "HD", "INTC", "JNJ", "JPM", "KO", "LLY", "META", "MRK", "MSFT", "MU", "NFLX", "NKE",
@@ -244,6 +249,26 @@ def record(trades: list[dict]) -> dict:
             "shares": float(x.shares.mean()), "t": float(d.mean() / (sd / np.sqrt(len(d)))) if sd > 0 else None}
 
 
+def trial(trades: list[dict], today: str) -> dict:
+    """The live test so far. Open trades count at what they would sell for now, after costs."""
+    def group(ts):
+        last = [(t["exit"] if t["status"] == "closed" else t["mark"], t["entry"]) for t in ts]
+        return {"n": len(ts), "open": sum(t["status"] == "open" for t in ts), "days": len({e["date"] for _, e in last}),
+                "mean_pnl": float(np.mean([x["pnl_pct"] for x, _ in last])) if ts else None,
+                "shares": float(np.mean([e["delta"] * (x["spot"] - e["spot"]) / e["cost"] for x, e in last])) if ts else None}
+
+    mine = [t for t in trades if t["status"] in ("open", "closed") and TRIAL["start"] <= t["entry"]["date"] <= TRIAL["end"]]
+    agree = group([t for t in mine if t["agent"] and t["agent"]["agrees"]])
+    other = group([t for t in mine if not (t["agent"] and t["agent"]["agrees"])])
+    if agree["n"] < TRIAL["min_trades"] or not other["n"]:
+        verdict = "too_few"
+    else:
+        rivals, x = (0, agree["shares"], other["mean_pnl"]), agree["mean_pnl"]
+        verdict = "ahead" if x > max(rivals) else "behind" if x < min(rivals) else "mixed"
+    stage = "running" if today <= TRIAL["end"] else "following" if agree["open"] + other["open"] else "final"
+    return {**TRIAL, "stage": stage, "verdict": verdict, "all": group(mine), "agree": agree, "other": other}
+
+
 def paper_ok(r: dict) -> bool:
     return r["n"] >= MIN_CLOSED and r["days"] >= MIN_ENTRY_DAYS and r["mean_pnl"] > 0
 
@@ -387,6 +412,7 @@ def export(book: dict) -> dict:
         "ideas": [view(t) for t in _new_ideas(book)],
         "open": [view(t) for t in trades if t["status"] == "open"],
         "closed": [view(t) for t in sorted(closed, key=lambda t: t["exit"]["date"], reverse=True)[:200]],
+        "trial": trial(trades, pd.Timestamp.now(tz="America/New_York").strftime("%Y-%m-%d")),
         "record": record(closed), "by_agents": {k: record(v) for k, v in groups.items()},
         "setups": [{"key": k, "label": om.SETUPS[k.split(":")[0]]["label"], "kind": om.SETUPS[k.split(":")[0]]["kind"],
                     "structure": k.split(":")[1], "backtest": report["results"].get(k),
