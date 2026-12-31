@@ -1,5 +1,8 @@
 <template>
   <div class="rounded-lg border border-outline-gray-2 bg-surface-gray-1 p-3">
+    <div v-if="risk.portfolio <= 1000" class="mb-3 rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800 font-medium">
+      ⚠️ Portfolio is set to the default $1,000. Set your real portfolio size below so position sizing is meaningful.
+    </div>
     <div class="flex flex-wrap items-end gap-3">
       <label class="flex flex-col gap-1 text-sm text-ink-gray-6">
         Portfolio
