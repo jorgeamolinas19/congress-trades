@@ -75,7 +75,7 @@ PRICES = {
 UNKNOWN_PRICE = (10.0, 40.0)
 
 MODELS = {"quick": os.environ.get("AGENTS_QUICK_MODEL", "gpt-4.1-mini"),
-          "deep": os.environ.get("AGENTS_DEEP_MODEL", "gpt-5-mini")}
+          "deep": os.environ.get("AGENTS_DEEP_MODEL", "gpt-4.1")}
 # Settings that bound how much each analysis reads and says.
 TA_LIMITS = {"max_debate_rounds": 1, "max_risk_discuss_rounds": 1, "max_tool_rounds": 8,
              "news_article_limit": 10, "global_news_article_limit": 5, "global_news_lookback_days": 5,
