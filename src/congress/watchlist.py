@@ -12,16 +12,17 @@ with source="watchlist" so the UI can separate them.
 """
 from __future__ import annotations
 
+import io
 import json
-from pathlib import Path
 
-import numpy as np
 import pandas as pd
+import requests
 
 from . import prices
-from .config import ROOT
+from .config import ROOT, USER_AGENT
 
 WATCHLIST_PATH = ROOT / "data" / "watchlist.json"
+SP500_PATH = ROOT / "data" / "sp500.csv"
 MAX_SCAN_RESULTS = 20
 
 
@@ -67,57 +68,39 @@ def as_rows(entries: list[dict] | None = None) -> list[dict]:
 
 
 def scan_momentum(n: int = MAX_SCAN_RESULTS) -> list[dict]:
-    """Find stocks with strong recent momentum from the S&P 500.
-    Returns tickers sorted by 1-month return, with basic stats."""
-    sp500 = _sp500_tickers()
-    if not sp500:
-        return []
-    # Download recent prices for the universe
-    import yfinance as yf
-    tickers_str = " ".join(sp500[:100])  # top 100 by market cap (yfinance limit)
-    try:
-        data = yf.download(tickers_str, period="3mo", progress=False, threads=True)["Close"]
-    except Exception:
-        return []
-    if data.empty:
-        return []
-
+    """S&P 500 stocks with the strongest recent momentum, from the price store."""
+    px = prices.load_prices()
+    px = px[[s for s in sp500().symbol if s in px.columns]].iloc[-64:]
     results = []
-    for col in data.columns:
-        s = data[col].dropna()
-        if len(s) < 20:
+    for col in px.columns:
+        s = px[col].dropna()
+        if len(s) < 60:
             continue
-        ret_1m = float(s.iloc[-1] / s.iloc[-21] - 1) if len(s) >= 21 else 0
-        ret_3m = float(s.iloc[-1] / s.iloc[0] - 1)
-        # Simple momentum score: weight recent returns more
+        ret_1m, ret_3m = float(s.iloc[-1] / s.iloc[-22] - 1), float(s.iloc[-1] / s.iloc[0] - 1)
         score = ret_1m * 0.6 + ret_3m * 0.4
-        # Skip if negative momentum
-        if score <= 0:
-            continue
-        # Drawdown in the window
-        peak = np.maximum.accumulate(s.values)
-        dd = float(np.min(s.values / peak - 1))
-        results.append({"ticker": str(col), "ret_1m": round(ret_1m, 4),
-                         "ret_3m": round(ret_3m, 4), "score": round(score, 4),
-                         "drawdown": round(dd, 4), "price": round(float(s.iloc[-1]), 2)})
-
-    results.sort(key=lambda x: -x["score"])
-    return results[:n]
+        if score > 0:
+            results.append({"ticker": col, "ret_1m": round(ret_1m, 4), "ret_3m": round(ret_3m, 4), "score": round(score, 4),
+                            "drawdown": round(float((s / s.cummax() - 1).min()), 4), "price": round(float(s.iloc[-1]), 2)})
+    return sorted(results, key=lambda x: -x["score"])[:n]
 
 
-def _sp500_tickers() -> list[str]:
-    """Get S&P 500 tickers from Wikipedia."""
+def sp500() -> pd.DataFrame:
+    """Current S&P 500: symbol, name, sector, added (date it joined). Wikipedia
+    rejects pandas' default user agent, so the page is fetched explicitly. The
+    last good copy is kept, so a failed fetch never shrinks the universe."""
     try:
-        tables = pd.read_html("https://en.wikipedia.org/wiki/List_of_S%26P_500_companies", match="Symbol")
-        return sorted(tables[0]["Symbol"].str.replace(".", "-", regex=False).tolist())
-    except Exception:
-        # Fallback: a small set of major tickers
-        return ["AAPL", "MSFT", "AMZN", "NVDA", "GOOGL", "META", "TSLA", "BRK-B",
-                "UNH", "JNJ", "JPM", "V", "PG", "XOM", "HD", "MA", "CVX", "MRK",
-                "ABBV", "LLY", "PEP", "KO", "COST", "AVGO", "MCD", "WMT", "CSCO",
-                "TMO", "ACN", "ABT", "CRM", "DHR", "LIN", "NKE", "TXN", "AMD",
-                "PM", "NEE", "UPS", "RTX", "LOW", "ORCL", "INTC", "QCOM", "AMAT",
-                "BA", "GS", "CAT", "BLK", "SYK"]
+        r = requests.get("https://en.wikipedia.org/wiki/List_of_S%26P_500_companies",
+                         headers={"User-Agent": USER_AGENT}, timeout=20)
+        r.raise_for_status()
+        t = pd.read_html(io.StringIO(r.text), match="Symbol")[0]
+        out = pd.DataFrame({"symbol": t["Symbol"].str.replace(".", "-", regex=False), "name": t["Security"],
+                            "sector": t["GICS Sector"], "added": t["Date added"].astype(str).str[:10]})
+        if len(out) < 450:
+            raise ValueError(f"only {len(out)} constituents parsed")
+        out.sort_values("symbol").to_csv(SP500_PATH, index=False)
+    except Exception as e:  # noqa: BLE001
+        print(f"    S&P 500 list not refreshed ({type(e).__name__}: {e}); using the saved copy", flush=True)
+    return pd.read_csv(SP500_PATH)
 
 
 def main(argv: list[str]) -> None:
@@ -142,7 +125,7 @@ def main(argv: list[str]) -> None:
         print(f"Scanning S&P 500 for momentum stocks (top {n})...")
         results = scan_momentum(n)
         if not results:
-            print("  No results (check internet connection)")
+            print("  No results (is the price store up to date?)")
             return
         print(f"{'Ticker':8s} {'1m':>8s} {'3m':>8s} {'Score':>8s} {'DD':>8s} {'Price':>8s}")
         for r in results:

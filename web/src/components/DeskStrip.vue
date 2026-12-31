@@ -5,7 +5,7 @@
       <span class="whitespace-nowrap hidden sm:inline">{{ num(s.study.sample.n_trades) }} stock trades</span>
       <span class="whitespace-nowrap hidden md:inline">{{ s.study.sample.n_members }} members</span>
       <span class="whitespace-nowrap hidden lg:inline">Factors through {{ fmt(s.factor_data_through) }}</span>
-      <span class="whitespace-nowrap ml-auto hidden sm:inline">Updated daily · 07:30 ET</span>
+      <span class="whitespace-nowrap ml-auto hidden sm:inline">Updated twice daily</span>
     </div>
     <!-- Latest disclosures, scrolling. Duplicated once so the loop is seamless; pauses on hover. -->
     <div class="tape border-t border-outline-gray-1 h-7 flex items-center" aria-label="Latest disclosed trades">

@@ -400,6 +400,14 @@ def _calibrated(p: float, calib: list[dict]) -> tuple[float, float]:
     return b["realized"], b["mean_excess_6m"]
 
 
+def price_at_filing(s: pd.Series, filing_date) -> float | None:
+    """First close on or after the filing date; the last close if none has printed yet."""
+    s = s.dropna()
+    if s.empty:
+        return None
+    return float(s.iloc[min(s.index.searchsorted(pd.Timestamp(filing_date)), len(s) - 1)])
+
+
 def _slug(name) -> str:
     return re.sub(r"[^a-z0-9]+", "-", str(name).lower()).strip("-")
 
@@ -493,16 +501,14 @@ def build(asof: pd.Timestamp | None = None, news: bool = True) -> dict:
             rec = "dont_buy"
         # Current price and change since filing for the frontend.
         cur_price = latest_prices.get(sym)
-        filing_i = px.index.searchsorted(r.filing_date)
-        filing_price = float(px[sym].iloc[min(filing_i, len(px) - 1)]) if sym and sym in px.columns else None
-        price_change = (cur_price / filing_price - 1) if cur_price and filing_price and filing_price > 0 else None
+        filing_price = price_at_filing(px[sym], r.filing_date)
         row(r, "Stock", rec=rec, confidence=round(hit, 3), expected_excess_6m=round(exp_ex, 4),
             score=round(float(q.p), 4), reasons=reasons, news=nws,
             features={f: round(float(q[f]), 4) for f in ("member_odds", "runup", "momentum", "crowd")},
             percentiles=by_member.get(r.member, base_pct),
             current_price=round(cur_price, 2) if cur_price else None,
             price_at_filing=round(filing_price, 2) if filing_price else None,
-            price_change_since_filing=round(price_change, 4) if price_change is not None else None)
+            price_change_since_filing=round(cur_price / filing_price - 1, 4) if cur_price and filing_price else None)
 
     other = other.assign(symbol=other.ticker.map(lambda t: prices.yf_symbol(t) if isinstance(t, str) else None))
     for _, r in other.iterrows():

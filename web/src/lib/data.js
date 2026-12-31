@@ -28,3 +28,4 @@ function loadPicks(path) {
 }
 export const getRecs = () => loadPicks('recs.json')
 export const getAgents = () => loadPicks('agents.json')
+export const getOptions = () => loadPicks('options.json')

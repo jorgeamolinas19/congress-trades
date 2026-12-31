@@ -79,17 +79,10 @@
                 <span v-if="r.option"> · {{ optionText(r.option) }}</span>
               </div>
             </div>
-            <div v-if="livePrice(r) !== null" class="text-right">
-              <div class="text-sm text-ink-gray-5 flex items-center justify-end gap-1">
-                Current price
-                <button class="text-ink-blue-link hover:text-ink-blue-6 p-0.5" title="Refresh price"
-                  @click.stop="refreshPrice(r)" :disabled="isRefreshing(r.ticker)">
-                  <svg :class="['w-3.5 h-3.5', isRefreshing(r.ticker) && 'animate-spin']" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-                  </svg>
-                </button>
-              </div>
-              <div class="text-xl font-semibold num text-ink-gray-9">{{ usd(livePrice(r)) }}</div>
+            <div class="ml-auto flex flex-wrap justify-end gap-x-6 gap-y-2">
+            <div v-if="r.ticker && r.asset_class === 'Stock'" class="text-right">
+              <div class="text-sm text-ink-gray-5">Current price</div>
+              <div class="text-xl font-semibold text-ink-gray-9"><LivePrice :ticker="r.ticker" :backend-price="r.current_price" /></div>
               <div v-if="priceChange(r) !== null" class="text-xs num" :class="priceChange(r) >= 0 ? 'text-ink-green-6' : 'text-ink-red-6'">
                 {{ signedPct(priceChange(r)) }} since filing
               </div>
@@ -108,11 +101,11 @@
               <div class="text-sm text-ink-gray-5">{{ r.rec === 'not_rated' ? 'Most to put in, if you buy' : 'Put in at most' }}</div>
               <div class="text-xl font-semibold num text-ink-gray-9" :title="sized(r).reason">{{ sized(r).short }}</div>
             </div>
+            </div>
           </div>
           <div v-if="verdict(r)" class="mt-3 flex items-center gap-2 rounded-md px-3 py-2 text-sm font-medium"
             :class="verdict(r).cls">
-            <span>{{ verdict(r).icon }}</span>
-            <span>{{ verdict(r).text }}</span>
+            {{ verdict(r).text }}
           </div>
           <ul v-if="r.reasons && r.reasons.length" class="mt-3 list-disc pl-5 text-sm text-ink-gray-7 space-y-0.5">
             <li v-for="(x, j) in r.reasons" :key="j">{{ x }}</li>
@@ -148,7 +141,9 @@ import EmptyState from '../components/EmptyState.vue'
 import ErrorState from '../components/ErrorState.vue'
 import { risk, sizeTrade, TOLERANCES } from '../lib/risk'
 import { date, num, pct, signedPct, usd } from '../lib/format'
-import { getPrice, refreshPrice as doRefresh, isRefreshing } from '../lib/prices'
+import { getPrice } from '../lib/prices'
+import { stillBuy } from '../lib/verdict'
+import LivePrice from '../components/LivePrice.vue'
 
 const REC = {
   buy: { label: 'Buy', theme: 'green', variant: 'solid' },
@@ -206,38 +201,10 @@ const totalRisk = computed(() => {
 })
 const optionText = (o) => [o.type, o.strike ? `$${o.strike} strike` : null, o.expiry ? `exp ${o.expiry}` : null].filter(Boolean).join(' · ')
 
-function livePrice(r) {
-  if (!r.ticker) return null
-  return getPrice(r.ticker) ?? r.current_price ?? null
-}
-function priceChange(r) {
-  const cur = livePrice(r)
-  const at = r.price_at_filing
-  if (!cur || !at || at <= 0) return null
-  return cur / at - 1
-}
-function refreshPrice(r) { if (r.ticker) doRefresh(r.ticker) }
-
-// "Still actionable?" verdict based on price move, confidence, and filing age.
-function verdict(r) {
-  if (!r.confidence || !['buy', 'watch'].includes(r.rec)) return null
-  const change = priceChange(r)
-  const daysSinceFiling = r.filing_date ? Math.round((Date.now() - new Date(r.filing_date + 'T00:00:00')) / 86400000) : null
-  if (change !== null && change > 0.15) {
-    return { icon: '⚠️', text: `Up ${(change * 100).toFixed(1)}% since filing — most of the move may be priced in. Consider a smaller position.`, cls: 'bg-amber-50 text-amber-800' }
-  }
-  if (change !== null && change < -0.10) {
-    return { icon: '🔻', text: `Down ${(change * 100).toFixed(1)}% since filing — the thesis may be broken. Proceed with caution.`, cls: 'bg-red-50 text-red-800' }
-  }
-  if (daysSinceFiling && daysSinceFiling > 25) {
-    return { icon: '⏳', text: `Filed ${daysSinceFiling} days ago — getting stale. The edge from disclosure timing fades.`, cls: 'bg-amber-50 text-amber-800' }
-  }
-  if (r.confidence >= 0.55) {
-    return { icon: '✅', text: `Still actionable — ${(r.confidence * 100).toFixed(0)}% chance of beating SPY. Buy up to ${sized(r)?.short || '—'}.`, cls: 'bg-green-50 text-green-800' }
-  }
-  if (r.confidence >= 0.45) {
-    return { icon: '👀', text: `Marginal edge (${(r.confidence * 100).toFixed(0)}%). Worth watching; size conservatively if you buy.`, cls: 'bg-blue-50 text-blue-800' }
-  }
-  return null
-}
+const livePrice = (r) => getPrice(r.ticker) ?? r.current_price ?? null
+const priceChange = (r) => (livePrice(r) && r.price_at_filing > 0 ? livePrice(r) / r.price_at_filing - 1 : null)
+const verdict = (r) => stillBuy({
+  rec: r.rec, confidence: r.confidence, change: priceChange(r), size: sized(r)?.short,
+  daysSinceFiling: Math.round((Date.now() - new Date(`${r.filing_date}T00:00:00`)) / 86400000),
+})
 </script>

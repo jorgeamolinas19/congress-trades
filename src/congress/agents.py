@@ -21,7 +21,7 @@ How it fits together
 Money
   Every LLM call is metered by `BudgetGuard` (tokens x list price x a 25%
   safety margin). A run aborts the moment it would cross its per-run ceiling,
-  and no run starts unless the month's cap (default $5) still has room after the
+  and no run starts unless the month's cap (default $15) still has room after the
   run's expected cost, paced evenly across the month.
 """
 from __future__ import annotations
@@ -35,12 +35,14 @@ import re
 import tempfile
 import threading
 import time
+from collections import Counter
+from itertools import chain, zip_longest
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
-from . import paper, prices
+from . import options, paper, prices
 from .config import PROCESSED, ROOT
 
 # Load .env if present (no dependency required)
@@ -58,12 +60,12 @@ OUT = Path(os.environ.get("AGENTS_OUT_PATH") or ROOT / "web" / "public" / "picks
 RULES = paper.Rules()
 
 # ---- money ---------------------------------------------------------------------
-MONTHLY_CAP_USD = min(5.0, float(os.environ.get("AGENTS_MONTHLY_CAP_USD", "5.0")))
+MONTHLY_CAP_USD = min(15.0, float(os.environ.get("AGENTS_MONTHLY_CAP_USD", "15.0")))
 HARD_STOP = 0.95          # never plan to spend past 95% of the cap
 SAFETY = 1.25             # list prices can drift; pad every estimate
 MAX_RUN_USD = 0.60        # a single analysis is aborted past this
 DEFAULT_RUN_ESTIMATE = 0.35
-MAX_RUNS_PER_DAY = 5
+SLOTS = {"congress": 3, "options": 2, "watchlist": 1}   # analyses per market day, so no source starves the others
 UNTRACKED_CALL_USD = 0.01  # an LLM call that reports no token usage is charged this flat amount
 # USD per 1M tokens (input, output). Models not listed are billed at the
 # expensive UNKNOWN_PRICE so a surprise model can only overstate spend.
@@ -242,7 +244,7 @@ def _cooldown_tickers(state: dict, data_date, closed_ids: set[str]) -> set[str]:
 
 
 def select_candidates(rows: list[dict], state: dict, data_date, held: set[str],
-                      closed_ids: set[str] | None = None, limit: int = MAX_RUNS_PER_DAY) -> list[dict]:
+                      closed_ids: set[str] | None = None, limit: int = SLOTS["congress"]) -> list[dict]:
     """New disclosed stock buys, best statistical score first, one per ticker.
     Late filings and takeover headlines are skipped: the stats model already
     rules them out and they aren't worth the budget."""
@@ -263,7 +265,7 @@ def select_candidates(rows: list[dict], state: dict, data_date, held: set[str],
 
 
 def select_watchlist_candidates(state: dict, data_date, held: set[str],
-                                closed_ids: set[str] | None = None, limit: int = 2) -> list[dict]:
+                                closed_ids: set[str] | None = None, limit: int = SLOTS["watchlist"]) -> list[dict]:
     """Watchlist stocks due for analysis. Same cooldown rules as congressional picks."""
     from . import watchlist
     entries = watchlist.load()
@@ -273,6 +275,21 @@ def select_watchlist_candidates(state: dict, data_date, held: set[str],
     rows = watchlist.as_rows(entries)
     out = [r for r in rows if r["ticker"] not in recent and prices.yf_symbol(r["ticker"]) not in held]
     return out[:limit]
+
+
+def plan_runs(by_source: dict[str, list[dict]], state: dict, data_date) -> list[dict]:
+    """Today's analyses: each source up to its slots, taken in turn so that a
+    budget stop cuts every source evenly. Slots already used for this market day
+    count, so a second run the same day spends nothing extra."""
+    date = pd.Timestamp(data_date).strftime("%Y-%m-%d")
+    used = Counter(d.get("source", "congress") for d in state["decisions"] if d["data_date"] == date)
+    queues = [by_source.get(s, [])[:max(0, n - used[s])] for s, n in SLOTS.items()]
+    out, seen = [], set()
+    for r in filter(None, chain.from_iterable(zip_longest(*queues))):
+        if r["ticker"] not in seen:
+            seen.add(r["ticker"])
+            out.append(r)
+    return out
 
 
 # ---- feedback loop: outcome-based lessons for agents --------------------------------
@@ -313,7 +330,7 @@ def _format_lessons(state: dict, ticker: str) -> str:
     same = [l for l in lessons if l["ticker"] == ticker]
     other = [l for l in lessons if l["ticker"] != ticker]
     # Show up to 3 same-ticker lessons + up to 7 recent others = 10 max
-    selected = same[:3] + other[:7]
+    selected = same[-3:] + other[-7:]   # newest are last
     if not selected:
         return ""
     lines = ["--- Past Trade Lessons (learn from these outcomes) ---"]
@@ -533,6 +550,8 @@ def analyze(row: dict, data_date, account: dict | None, max_usd: float = MAX_RUN
             extra_context += f"\n\n--- Live Fundamentals ---\n{fundamentals}"
         if lessons:
             extra_context += f"\n\n{lessons}"
+        if row.get("context"):
+            extra_context += f"\n\n{row['context']}"
         if extra_context:
             _orig_create = ta.create_run_state
             def _enriched_create(*a, **kw):
@@ -569,7 +588,8 @@ def load_closes() -> pd.DataFrame:
 def _agent_decisions(state: dict) -> list[dict]:
     out = []
     for i, d in enumerate(state["decisions"]):
-        if d["action"] in ("buy", "sell"):
+        # Options-desk ratings are traded as options in that desk's own ledger.
+        if d["action"] in ("buy", "sell") and d.get("source") != "options":
             size = POSITION_TIERS.get(d.get("rating"), RULES.position_usd)
             out.append({"id": d["id"], "symbol": d["symbol"], "ticker": d["ticker"], "action": d["action"],
                         "data_date": d["data_date"], "priority": -i, "position_usd": size})
@@ -609,9 +629,12 @@ def export(state: dict, closes: pd.DataFrame, now: pd.Timestamp, note: str = "")
     for d in reversed(state["decisions"]):
         if d.get("error"):
             o = {"status": "none", "note": "Run stopped before finishing: no trade."}
+        elif d.get("source") == "options":
+            o = {"status": "none", "note": "Traded on the options desk."}
         else:
             o = outcomes.get(d["id"]) or {"status": "none", "note": "Hold: no trade." if d["action"] == "hold" else "No trade."}
-        decisions.append({**d, "outcome": o})
+        age = (pd.Timestamp(now).normalize() - pd.Timestamp(d["run_at"]).normalize()).days
+        decisions.append({**d, "outcome": o, "age_days": age})
     eq = {e["date"]: e["value"] for e in acc["agents"]["equity"]}
     st = {e["date"]: e["value"] for e in acc["stats"]["equity"]}
     sp = {e["date"]: e["value"] for e in acc["spy"]}
@@ -668,19 +691,26 @@ def run_daily(picks: dict | None, closes: pd.DataFrame | None = None, now: pd.Ti
         held = {p["symbol"] for p in acc["agents"]["positions"]}
         closed_ids = {c["decision_id"] for c in acc["agents"]["closed"]}
         # feedback loop: learn from closed positions before new analyses
-        new_lessons = build_lessons(state, acc["agents"]["closed"])
+        book = state.setdefault("options", options.new_book())
+        new_lessons = build_lessons(state, acc["agents"]["closed"]) + options.lessons(book, {x["id"] for x in state.get("lessons", [])})
         if new_lessons:
             state.setdefault("lessons", []).extend(new_lessons)
             state["lessons"] = state["lessons"][-MAX_LESSONS:]
-        congress_candidates = select_candidates(rows, state, data_date, held, closed_ids)
-        watchlist_candidates = select_watchlist_candidates(state, data_date, held, closed_ids)
-        all_candidates = congress_candidates + watchlist_candidates
+        recent = {d["ticker"]: d for d in state["decisions"] if not d.get("error")
+                  and (pd.Timestamp(data_date) - pd.Timestamp(d["data_date"])).days <= 5}
+        for dec in recent.values():             # a rating from this week is reused, not paid for again
+            options.attach(book, dec)
+        all_candidates = plan_runs({
+            "congress": select_candidates(rows, state, data_date, held, closed_ids),
+            "options": options.agent_rows(book),
+            "watchlist": select_watchlist_candidates(state, data_date, held, closed_ids),
+        }, state, data_date)
         failures = 0
         for row in all_candidates:
             est = estimate_run_cost(state)
             ok, why = can_run(state, now, est)
-            if not ok or len(ran) >= MAX_RUNS_PER_DAY:
-                note = note or f"Paused: {why}" if not ok else note
+            if not ok:
+                note = f"Paused: {why}"
                 break
             if time.time() - started > max_runtime_s:
                 note = "Stopped early: the daily time limit was reached."
@@ -701,11 +731,13 @@ def run_daily(picks: dict | None, closes: pd.DataFrame | None = None, now: pd.Ti
             failures = 0
             if not any(x["id"] == dec["id"] for x in state["decisions"]):
                 state["decisions"].append(dec)
+            options.attach(book, dec)
             add_to_ledger(state, now, dec["cost_usd"], dec["tokens_in"], dec["tokens_out"])
             ran.append(dec)
             save_state(state)                      # crash-safe: spend is recorded as soon as it happens
             acc = simulate_accounts(state, closes)  # next run sees any new position
     save_state(state)
+    options.export(state.setdefault("options", options.new_book()))
     out = export(state, closes, now, note)
     return {"ran": [(d["ticker"], d["rating"], d["cost_usd"]) for d in ran], "new_stats_picks": new_picks,
             "budget": out["budget"], "note": note}

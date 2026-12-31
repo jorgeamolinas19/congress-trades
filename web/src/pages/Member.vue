@@ -120,7 +120,7 @@
               <td class="px-3 py-2"><Badge :theme="t.side === 'buy' ? 'blue' : 'gray'" :label="t.side === 'buy' ? 'Buy' : 'Sell'" />
                 <div v-if="t.owner && t.owner !== 'Self'" class="text-xs text-ink-gray-5 mt-0.5">{{ t.owner }}</div></td>
               <td class="px-3 py-2 text-sm text-ink-gray-7 whitespace-nowrap hidden md:table-cell">{{ t.amount_raw }}</td>
-              <td class="px-3 py-2 text-right whitespace-nowrap hidden sm:table-cell"><LivePrice :ticker="t.ticker" /></td>
+              <td class="px-3 py-2 text-right whitespace-nowrap hidden sm:table-cell"><LivePrice :ticker="t.symbol || t.ticker" /></td>
               <td class="px-3 py-2 text-right num whitespace-nowrap" :class="excessClass(t.trade_excess_6m)"
                 :title="t.side === 'sell' ? 'For a sale, a negative number means the stock fell behind SPY after they sold' : ''">
                 {{ signedPct(t.trade_excess_6m) }}<span v-if="t.trade_excess_6m !== null && !t.trade_complete" class="text-xs text-ink-gray-5"> so far</span>

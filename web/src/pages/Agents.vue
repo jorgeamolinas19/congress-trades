@@ -2,7 +2,7 @@
   <div class="space-y-6">
     <PageHeader title="Agent desk">
       An AI trading team (<a class="text-ink-blue-link hover:underline" href="https://github.com/TauricResearch/TradingAgents" target="_blank" rel="noopener">TradingAgents</a>:
-      analysts, a bull and a bear researcher, a trader and a risk manager) reviews new congressional purchases. Its calls
+      analysts, a bull and a bear researcher, a trader and a risk manager) reviews new congressional purchases, your watchlist and the best option ideas. Its stock calls
       are traded with <strong>fake money</strong> so we can see whether they work, next to SPY and the statistical picks.
     </PageHeader>
 
@@ -64,8 +64,12 @@
                 <span class="ml-2 text-base font-normal"><LivePrice :ticker="x.ticker" /></span>
               </div>
               <div class="text-sm text-ink-gray-6">
-                <router-link :to="`/members/${x.member_id}`" class="hover:underline">{{ x.member }}</router-link>
-                bought {{ x.amount_raw }}, disclosed {{ date(x.filing_date) }} · analyzed as of {{ date(x.data_date) }}
+                <template v-if="(x.source || 'congress') === 'congress'">
+                  <router-link :to="`/members/${x.member_id}`" class="hover:underline">{{ x.member }}</router-link>
+                  bought {{ x.amount_raw }}, disclosed {{ date(x.filing_date) }}
+                </template>
+                <template v-else>{{ sourceLabel(x) }}</template>
+                · analyzed as of {{ date(x.data_date) }}
               </div>
             </div>
             <div class="ml-auto text-right text-sm">
@@ -153,7 +157,7 @@ import StatTile from '../components/StatTile.vue'
 import GrowthChart from '../components/GrowthChart.vue'
 import EmptyState from '../components/EmptyState.vue'
 import ErrorState from '../components/ErrorState.vue'
-import { date, excessClass, pct, signedPct, usd } from '../lib/format'
+import { date, excessClass, pct, signedPct, sourceLabel, usd } from '../lib/format'
 import LivePrice from '../components/LivePrice.vue'
 
 const RATING = {

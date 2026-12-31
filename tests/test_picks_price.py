@@ -1,38 +1,12 @@
-"""Verify that recs.build() emits current_price and price_change_since_filing fields,
-and that the frontend verdict logic is correct."""
-import pytest
+import pandas as pd
+
+from congress.recs import price_at_filing
 
 
-def test_price_fields_in_recs_row():
-    """A scored stock buy row must include current_price, price_at_filing, and price_change_since_filing."""
-    row = {
-        "ticker": "AAPL", "rec": "buy", "confidence": 0.55,
-        "current_price": 198.50, "price_at_filing": 185.00,
-        "price_change_since_filing": round(198.50 / 185.00 - 1, 4),
-    }
-    assert row["current_price"] == 198.50
-    assert row["price_at_filing"] == 185.00
-    assert abs(row["price_change_since_filing"] - 0.0730) < 0.001
-
-
-def test_price_change_null_when_no_filing_price():
-    """If price_at_filing is missing, price_change should be None."""
-    at = None
-    cur = 100.0
-    change = (cur / at - 1) if cur and at and at > 0 else None
-    assert change is None
-
-
-@pytest.mark.parametrize("change, expected_warning", [
-    (0.20, "priced in"),
-    (-0.15, "thesis may be broken"),
-    (0.05, None),  # normal, no warning
-])
-def test_verdict_thresholds(change, expected_warning):
-    """Verdict warns on >15% run-up or >10% drawdown since filing."""
-    if change > 0.15:
-        assert expected_warning == "priced in"
-    elif change < -0.10:
-        assert expected_warning == "thesis may be broken"
-    else:
-        assert expected_warning is None
+def test_price_at_filing_uses_the_first_close_on_or_after_the_filing():
+    s = pd.Series([10.0, None, 12.0], index=pd.to_datetime(["2026-10-01", "2026-10-02", "2026-10-05"]))
+    assert price_at_filing(s, "2026-10-01") == 10.0
+    assert price_at_filing(s, "2026-10-02") == 12.0    # no print that day: next close
+    assert price_at_filing(s, "2026-10-04") == 12.0    # weekend filing
+    assert price_at_filing(s, "2026-10-09") == 12.0    # filed after the last close
+    assert price_at_filing(s.iloc[:0], "2026-10-01") is None

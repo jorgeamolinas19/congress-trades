@@ -43,7 +43,7 @@
         <div>
           <div class="font-medium text-ink-gray-7">Congress Trades</div>
           <p class="mt-1">AI-powered analysis of congressional stock trades. Statistical model + multi-agent desk, paper-traded daily.</p>
-          <p v-if="dataThrough" class="mt-1">Data through {{ date(dataThrough) }}. Updated daily at 07:30 ET.</p>
+          <p v-if="dataThrough" class="mt-1">Data through {{ date(dataThrough) }}. Updated mornings and after the close.</p>
         </div>
         <div>
           <div class="font-medium text-ink-gray-7">Sources</div>
@@ -75,6 +75,7 @@ const route = useRoute()
 const links = [
   { to: '/', label: 'Dashboard', names: ['overview'] },
   { to: '/picks', label: 'Signals', names: ['picks'] },
+  { to: '/options', label: 'Options', names: ['options'] },
   { to: '/research', label: 'Research', names: ['research'] },
   { to: '/agents', label: 'Agents', names: ['agents'] },
   { to: '/members', label: 'Members', names: ['members', 'member'] },

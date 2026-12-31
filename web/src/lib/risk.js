@@ -58,3 +58,11 @@ export function sizeTrade({ assetClass = 'Stock', side = 'buy', percentiles = nu
       + `${amount >= cap - 0.005 ? ` (capped at ${Math.round(tol.cap * 100)}% of your portfolio)` : ''}.`,
   }
 }
+
+/** Whole option contracts whose full loss stays inside the loss limit and the position cap. */
+export function sizeContracts(maxLossUsd) {
+  const tol = TOLERANCES[risk.tolerance] || TOLERANCES.moderate
+  const limit = Math.min(lossBudget(), tol.cap * Math.max(0, Number(risk.portfolio) || 0))
+  const n = Math.floor(limit / maxLossUsd)
+  return { n, reason: n ? `${money(n * maxLossUsd)} at risk, limit ${money(limit)}` : `One risks ${money(maxLossUsd)}, over your ${money(limit)} limit` }
+}

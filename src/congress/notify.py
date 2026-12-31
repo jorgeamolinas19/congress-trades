@@ -18,7 +18,8 @@ from pathlib import Path
 from .config import ROOT
 
 PICKS_PATH = ROOT / "web" / "public" / "picks" / "recs.json"
-AGENTS_PATH = ROOT / "web" / "public" / "data" / "agents.json"
+AGENTS_PATH = PICKS_PATH.with_name("agents.json")
+OPTIONS_PATH = PICKS_PATH.with_name("options.json")
 SENDER = "jorgemolina900@gmail.com"
 DEFAULT_TO = SENDER
 
@@ -93,7 +94,24 @@ def _agents_section(data: dict) -> str:
     return "\n".join(lines)
 
 
-def build_email(recs: dict, agents_data: dict | None) -> tuple[str, str]:
+def _options_section(data: dict | None) -> str:
+    if not data:
+        return ""
+    lines = ["", "", "── Options Desk ──"]
+    r, cleared = data["record"], [t for t in data["ideas"] if t["label"] == "trade"]
+    if data["ideas"] and not cleared:
+        lines.append("  No idea is cleared for real money: paper only.")
+    for t in (cleared or data["ideas"])[:6]:
+        tag = "TRADE" if t["label"] == "trade" else "paper"
+        lines.append(f"  • [{tag}] {t['ticker']}: {t['title']} — ${t['max_loss_usd']:,.0f} at risk per contract, exit by {t['exit_due']}")
+    if not data["ideas"]:
+        lines.append("  No new ideas.")
+    closed = f", {r['n']} closed at {r['mean_pnl']:+.1%} on average" if r["n"] else ""
+    lines.append(f"  Paper trades: {len(data['open'])} open{closed}")
+    return "\n".join(lines)
+
+
+def build_email(recs: dict, agents_data: dict | None, options_data: dict | None = None) -> tuple[str, str]:
     buys = [r for r in recs.get("rows", []) if r["rec"] == "buy"]
     watches = [r for r in recs.get("rows", []) if r["rec"] == "watch"]
 
@@ -107,6 +125,7 @@ def build_email(recs: dict, agents_data: dict | None) -> tuple[str, str]:
     body = _picks_section(recs)
     if agents_data:
         body += _agents_section(agents_data)
+    body += _options_section(options_data)
     body += f"\n\n—\nGenerated {recs.get('generated', '?')}"
     return subject, body
 
@@ -136,7 +155,7 @@ def main() -> None:
         print("No picks data found; skipping notification")
         return
     agents_data = _load_json(AGENTS_PATH)
-    subject, body = build_email(recs, agents_data)
+    subject, body = build_email(recs, agents_data, _load_json(OPTIONS_PATH))
     print(f"--- Email preview ---\nSubject: {subject}\n\n{body}\n---")
     send(subject, body)
 

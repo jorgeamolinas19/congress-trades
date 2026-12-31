@@ -13,7 +13,7 @@ import time
 
 import pandas as pd
 
-from . import agents, clean, dataset, notify, other_assets, prices, recs, scrape_house, scrape_senate, site_data, study, watchlist
+from . import agents, clean, dataset, notify, options, other_assets, prices, recs, scrape_house, scrape_senate, site_data, study, watchlist
 from .config import PROCESSED
 from .factors import load_factors
 
@@ -37,7 +37,8 @@ def main() -> None:
     step("Clean trades", clean.build)
     stage1 = pd.read_parquet(PROCESSED / "trades_stage1.parquet")
     syms = sorted(set(stage1.ticker.map(prices.yf_symbol)) | {"SPY"})
-    step("Prices for new tickers", prices.download, syms, threads=2)
+    sp500 = list(watchlist.sp500().symbol)
+    step("Prices for new tickers", prices.download, sorted(set(syms) | set(sp500)), threads=2)
     step("Price-side filters", dataset.build)
 
     # Fresh prices for anything traded in the last ~13 months, plus any symbol in
@@ -56,7 +57,7 @@ def main() -> None:
         active = pd.Series(sorted(active_syms))
     except Exception:  # noqa: BLE001
         pass
-    n = step("Refresh active prices", prices.refresh, sorted(set(active) | {"SPY"}))
+    n = step("Refresh active prices", prices.refresh, sorted(set(active) | set(sp500) | {"SPY"}))
     print(f"    {n} symbols refreshed", flush=True)
 
     step("Non-stock trades", other_assets.build)
@@ -75,6 +76,13 @@ def main() -> None:
     step("Site data", site_data.main)
     out = step("Picks", recs.build, asof=pd.Timestamp.today().normalize())
     print(f"    picks as of {out['asof']}: {out['counts']} (validated={out['model']['validated']})", flush=True)
+
+    # Before the agents, so they can review the new ideas.
+    try:
+        res = step("Options desk", options.run_daily)
+        print(f"    {res}", flush=True)
+    except Exception as e:  # noqa: BLE001
+        print(f"    options desk failed ({type(e).__name__}: {e}); the rest of the update is unaffected", flush=True)
 
     # The agent desk is optional and paid; whatever goes wrong there must not stop the update.
     try:

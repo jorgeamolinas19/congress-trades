@@ -19,6 +19,7 @@ export const usd = (x) =>
   x === null || x === undefined || Number.isNaN(x)
     ? '—'
     : x.toLocaleString('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: x < 10 ? 2 : 0 })
+export const usd2 = (v) => (v === null || v === undefined ? '—' : Number(v).toLocaleString('en-US', { style: 'currency', currency: 'USD' }))
 export const partyShort = (p) => ({ Democrat: 'D', Republican: 'R', Independent: 'I', Libertarian: 'L' })[p] || '?'
 export const memberTag = (m) => [partyShort(m.party), m.state].filter(Boolean).join('-') + ` · ${m.chamber}`
 
@@ -34,3 +35,6 @@ export const VERDICTS = {
   lagged_significant: { label: 'Trailed SPY · significant', theme: 'red', variant: 'solid' },
   insufficient: { label: 'Too few trades to judge', theme: 'gray', variant: 'subtle' },
 }
+
+export const ratingTheme = (r) => ({ Buy: 'green', Overweight: 'green', Sell: 'red', Underweight: 'red', REVIEW: 'amber' })[r] || 'gray'
+export const sourceLabel = (d) => ({ watchlist: 'Watchlist', options: 'Options desk' })[d.source] || d.member

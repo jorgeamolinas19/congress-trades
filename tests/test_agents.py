@@ -51,13 +51,13 @@ def test_a_langchain_style_response_is_metered():
 def test_hard_stop_and_pacing():
     s = new_state()
     d = pd.Timestamp
-    assert can_run(s, d("2026-10-01"), 0.15)[0]                      # first run of the month: allowed
+    assert can_run(s, d("2026-10-01"), 0.15, cap=5.0)[0]                      # first run of the month: allowed
     add_to_ledger(s, d("2026-10-01"), 0.15, 1, 1)
-    ok, why = can_run(s, d("2026-10-01"), 0.15)
+    ok, why = can_run(s, d("2026-10-01"), 0.15, cap=5.0)
     assert not ok and "pacing" in why                                 # a second run on day 1 is ahead of pace
-    assert can_run(s, d("2026-10-08"), 0.15)[0]                       # a week on, there is room again
+    assert can_run(s, d("2026-10-08"), 0.15, cap=5.0)[0]                       # a week on, there is room again
     add_to_ledger(s, d("2026-10-20"), 4.50, 1, 1)
-    ok, why = can_run(s, d("2026-10-31"), 0.40)
+    ok, why = can_run(s, d("2026-10-31"), 0.40, cap=5.0)
     assert not ok and "monthly budget" in why                         # 4.65 + 0.40 > 95% of $5
 
 

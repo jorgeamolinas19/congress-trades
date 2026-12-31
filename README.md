@@ -172,7 +172,7 @@ npx vercel deploy --prod              # from web/
   Sell/Underweight closes it; Hold does nothing; positions close after 20 trading days. Every fill is at the
   close of the first trading day *after* the analysis date, with 0.1% slippage, so a call never trades on
   prices it could already see. The account is recomputed from the decision list each time, never stored.
-- **Cost control ($5/month):** every LLM call is metered by `BudgetGuard` (tokens x list price x 1.25 safety margin).
+- **Cost control ($15/month):** every LLM call is metered by `BudgetGuard` (tokens x list price x 1.25 safety margin).
   A run aborts the moment it passes its per-run ceiling (tested through a real parallel LangGraph), no run starts
   unless it fits under 95% of the monthly cap, and spend is paced evenly across the month. A failure before any
   model call (e.g. an account with no credits) is logged and stops the day's loop; it is never recorded as a decision.
@@ -183,9 +183,17 @@ npx vercel deploy --prod              # from web/
 - **Honesty:** a handful of trades a month is mostly luck for a long time. The page says so, keeps every call as
   made, and never re-runs one to change an answer.
 
+### Options desk
+
+`congress.options` screens the S&P 500 for four price setups, turns the liquid ones into a long option or a debit
+spread, and paper-trades every idea at live quotes (`web/public/picks/options.json`; state is kept with the agent desk's).
+`congress.options_model` holds the setups, the pricing model and the backtest that gates them; its docstring states the
+pass rule and the known biases. The report (`data/options_backtest.json`) is committed and only changes when
+`python -m congress.options_model` is run by hand. **As of 2026-12-30 no setup passes, so every idea is "Paper only".**
+
 ### Daily update
 
-`.github/workflows/daily.yml` runs `python -m congress.daily` every morning before the US open: new House and
+`.github/workflows/daily.yml` runs `python -m congress.daily` every morning before the US open and again after the close on weekdays: new House and
 Senate filings, fresh prices for recently traded tickers, non-stock trades, site data and picks, then a Vercel
 deploy. Filing and price caches
 persist in the Actions cache; the first run seeds them from the `data-seed` release asset instead of

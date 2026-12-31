@@ -276,7 +276,7 @@ def main() -> None:
             m[f"verdict_{key}"] = verdict(s, m["n_buys"])
 
     # ---- write member files ------------------------------------------------
-    cols = ["tx_date", "filing_date", "delay_days", "ticker", "asset_name", "side", "owner",
+    cols = ["tx_date", "filing_date", "delay_days", "ticker", "symbol", "asset_name", "side", "owner",
             "amount_raw", "amount_mid", "source_url", "trade_ret_6m", "trade_excess_6m",
             "trade_complete", "filing_excess_6m", "filing_complete"]
     for m in rows:
@@ -329,7 +329,7 @@ def main() -> None:
         "recent": json.loads(recent.assign(
             tx_date=recent.tx_date.dt.strftime("%Y-%m-%d"), filing_date=recent.filing_date.dt.strftime("%Y-%m-%d"),
             asset_name=recent.asset_name.str.slice(0, 60))[
-            ["member_id", "member", "chamber", "party", "tx_date", "filing_date", "delay_days", "ticker",
+            ["member_id", "member", "chamber", "party", "tx_date", "filing_date", "delay_days", "ticker", "symbol",
              "asset_name", "side", "amount_raw", "source_url"]].to_json(orient="records")),
     }
     opts = other[other.asset_class == "Options"]

@@ -11,7 +11,7 @@
     <section>
       <h1 class="text-2xl font-semibold text-ink-gray-9 tracking-tight">Dashboard</h1>
       <p class="mt-1 text-sm text-ink-gray-5">
-        Updated {{ s?.data_through ? date(s.data_through) : '—' }} · next run 07:30 ET
+        Updated {{ s?.data_through ? date(s.data_through) : '—' }} · updates mornings and after the close
       </p>
       <div class="mt-4 grid grid-cols-2 lg:grid-cols-4 gap-3">
         <StatTile v-if="ag" label="Agent desk" :value="ag.accounts?.agents?.value ? usd(ag.accounts.agents.value) : '—'"
@@ -40,6 +40,27 @@
       <GrowthChart title="Paper portfolios: $1,000 each" unit="usd" :y-min="chart.yMin"
         :subtitle="`Trades fill at next close with slippage. Prices through ${ag ? date(ag.data_date) : '—'}.`"
         :dates="chart.dates" :series="chart.series" />
+    </section>
+
+    <!-- Options desk -->
+    <section v-if="opt" class="rounded-lg border border-outline-gray-2 p-4">
+      <div class="flex items-center justify-between">
+        <h2 class="text-lg font-semibold text-ink-gray-9">Options desk</h2>
+        <router-link to="/options" class="text-sm text-ink-blue-link hover:underline">All ideas →</router-link>
+      </div>
+      <p class="mt-1 text-sm text-ink-gray-6">
+        {{ opt.ideas.length }} new ideas, {{ opt.ideas.filter((t) => t.label === 'trade').length }} cleared for real money ·
+        {{ opt.open.length }} paper trades open ·
+        {{ opt.record.n ? `${signedPct(opt.record.mean_pnl)} average over ${opt.record.n} closed` : 'none closed yet' }}
+      </p>
+      <ul v-if="opt.ideas.length" class="mt-3 divide-y divide-outline-gray-1">
+        <li v-for="t in opt.ideas.slice(0, 4)" :key="t.id" class="py-2 flex items-center gap-3 text-sm">
+          <Badge size="sm" :theme="t.label === 'trade' ? 'green' : 'amber'" :label="t.label === 'trade' ? 'Trade' : 'Paper only'" />
+          <span class="font-semibold text-ink-gray-9 w-14 shrink-0">{{ t.ticker }}</span>
+          <span class="text-ink-gray-6 truncate">{{ t.title }}</span>
+          <span class="ml-auto num text-ink-gray-8 whitespace-nowrap">{{ usd(t.max_loss_usd) }}</span>
+        </li>
+      </ul>
     </section>
 
     <!-- Two-column: Actionable signals + Recent agent decisions -->
@@ -78,10 +99,10 @@
         <div v-else-if="!decisions.length" class="mt-4 text-sm text-ink-gray-5">No decisions yet.</div>
         <ul v-else class="mt-3 divide-y divide-outline-gray-1">
           <li v-for="d in decisions.slice(0, 8)" :key="d.id" class="py-2.5 flex items-center gap-3">
-            <Badge :theme="ratingTheme(d.rating)" :variant="d.rating === 'BUY' ? 'solid' : 'subtle'"
-              :label="d.rating" size="sm" />
+            <Badge :theme="ratingTheme(d.rating)" :variant="d.rating === 'Buy' ? 'solid' : 'subtle'"
+              :label="d.error ? 'Stopped' : d.rating" size="sm" />
             <span class="font-semibold text-ink-gray-9 w-16 shrink-0">{{ d.ticker }}</span>
-            <span class="text-sm text-ink-gray-6 truncate">{{ d.member }}</span>
+            <span class="text-sm text-ink-gray-6 truncate">{{ sourceLabel(d) }}</span>
             <span class="ml-auto text-sm text-ink-gray-5 whitespace-nowrap">{{ d.age_days === 0 ? 'today' : `${d.age_days}d ago` }}</span>
           </li>
         </ul>
@@ -144,7 +165,7 @@
             <span :class="t.side === 'buy' ? 'text-ink-green-6' : 'text-ink-red-6'" class="text-xs font-mono">{{ t.side === 'buy' ? '▲' : '▼' }}</span>
             <span class="font-medium w-12 shrink-0">{{ t.ticker }}</span>
             <router-link :to="`/members/${t.member_id}`" class="truncate text-ink-gray-6 hover:underline">{{ t.member }}</router-link>
-            <span class="ml-auto text-xs whitespace-nowrap"><LivePrice :ticker="t.ticker" /></span>
+            <span class="ml-auto text-xs whitespace-nowrap"><LivePrice :ticker="t.symbol || t.ticker" /></span>
           </li>
         </ul>
         <div class="mt-2"><router-link to="/trades" class="text-sm text-ink-blue-link hover:underline">All trades →</router-link></div>
@@ -159,22 +180,24 @@ import { Badge, Skeleton } from 'frappe-ui'
 import StatTile from '../components/StatTile.vue'
 import GrowthChart from '../components/GrowthChart.vue'
 import ErrorState from '../components/ErrorState.vue'
-import { getAgents, getRecs, getSummary } from '../lib/data'
-import { date, excessClass, num, pct, signedPct, tstat, usd } from '../lib/format'
+import { getAgents, getOptions, getRecs, getSummary } from '../lib/data'
+import { date, excessClass, num, pct, ratingTheme, signedPct, sourceLabel, tstat, usd } from '../lib/format'
 import LivePrice from '../components/LivePrice.vue'
 
 const s = ref(null)
 const recs = ref(null)
 const ag = ref(null)
+const opt = ref(null)
 const error = ref('')
 const loaded = ref(false)
 
 onMounted(async () => {
   try {
-    const results = await Promise.allSettled([getSummary(), getRecs(), getAgents()])
+    const results = await Promise.allSettled([getSummary(), getRecs(), getAgents(), getOptions()])
     if (results[0].status === 'fulfilled') s.value = results[0].value
     if (results[1].status === 'fulfilled') recs.value = results[1].value
     if (results[2].status === 'fulfilled') ag.value = results[2].value
+    if (results[3].status === 'fulfilled') opt.value = results[3].value
     if (!s.value && !recs.value && !ag.value) throw new Error('Could not load any data')
     loaded.value = true
   } catch (e) { error.value = e.message }
@@ -190,12 +213,11 @@ const nWatches = computed(() => watches.value.length)
 const decisions = computed(() => (ag.value?.decisions || []).slice(0, 8))
 const edge = computed(() => ag.value?.accounts?.agents?.edge)
 
-const ratingTheme = (r) => ({ BUY: 'green', SELL: 'red', HOLD: 'gray', REVIEW: 'blue' })[r] || 'gray'
 
 // Chart
 const chart = computed(() => {
-  if (!ag.value?.accounts?.equity) return { dates: [], series: [], yMin: 900 }
-  const ser = ag.value.accounts.equity
+  if (!ag.value?.series) return { dates: [], series: [], yMin: 900 }
+  const ser = ag.value.series
   const dates = ser.map((r) => r.date)
   const agentVals = ser.map((r) => r.agents)
   const statsVals = ser.map((r) => r.stats)

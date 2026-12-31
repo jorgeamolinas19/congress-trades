@@ -1,7 +1,7 @@
 {
   "rewrites": [
     {
-      "source": "/((?!data/|assets/|picks/).*)",
+      "source": "/((?!api/|data/|assets/|picks/).*)",
       "destination": "/index.html"
     }
   ],

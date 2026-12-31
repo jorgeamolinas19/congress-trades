@@ -42,7 +42,7 @@
         <ul v-else class="mt-3 space-y-3">
           <li v-for="d in watchlistDecisions" :key="d.id" class="rounded-lg border border-outline-gray-2 p-4">
             <div class="flex flex-wrap items-start gap-x-4 gap-y-2">
-              <Badge :theme="ratingTheme(d.rating)" :variant="d.rating === 'BUY' ? 'solid' : 'subtle'"
+              <Badge :theme="ratingTheme(d.rating)" :variant="d.rating === 'Buy' ? 'solid' : 'subtle'"
                 :label="d.rating" size="lg" />
               <div class="min-w-0">
                 <div class="font-semibold text-ink-gray-9">{{ d.ticker }}
@@ -51,12 +51,7 @@
                 </div>
                 <div class="text-sm text-ink-gray-5">
                   Analyzed {{ d.run_at }}
-                  <span v-if="d.outcome" class="ml-2">
-                    · <span :class="d.outcome.status === 'open' ? 'text-ink-blue-6' : d.outcome.pnl_pct > 0 ? 'text-ink-green-6' : 'text-ink-red-6'">
-                      {{ d.outcome.status === 'open' ? 'Open' : d.outcome.pnl_pct > 0 ? 'Won' : 'Lost' }}
-                      {{ d.outcome.pnl_pct != null ? `(${(d.outcome.pnl_pct * 100).toFixed(1)}%)` : '' }}
-                    </span>
-                  </span>
+                  <span v-if="d.outcome?.note"> · {{ d.outcome.note }}</span>
                 </div>
               </div>
             </div>
@@ -82,7 +77,7 @@
         <ul class="mt-3 space-y-2">
           <li v-for="d in congressDecisions.slice(0, 5)" :key="d.id"
             class="rounded-lg border border-outline-gray-2 p-3 flex items-center gap-3">
-            <Badge :theme="ratingTheme(d.rating)" :variant="d.rating === 'BUY' ? 'solid' : 'subtle'"
+            <Badge :theme="ratingTheme(d.rating)" :variant="d.rating === 'Buy' ? 'solid' : 'subtle'"
               :label="d.rating" size="sm" />
             <span class="font-semibold text-ink-gray-9 w-16 shrink-0">{{ d.ticker }}</span>
             <span class="text-sm text-ink-gray-6 truncate">{{ d.member }}</span>
@@ -101,7 +96,7 @@ import PageHeader from '../components/PageHeader.vue'
 import StatTile from '../components/StatTile.vue'
 import ErrorState from '../components/ErrorState.vue'
 import { getAgents } from '../lib/data'
-import { excessClass, pct, signedPct } from '../lib/format'
+import { excessClass, pct, ratingTheme, signedPct } from '../lib/format'
 import LivePrice from '../components/LivePrice.vue'
 
 const ag = ref(null)
@@ -120,7 +115,7 @@ onMounted(async () => {
 
 const allDecisions = computed(() => ag.value?.decisions || [])
 const watchlistDecisions = computed(() => allDecisions.value.filter((d) => d.source === 'watchlist'))
-const congressDecisions = computed(() => allDecisions.value.filter((d) => d.source !== 'watchlist'))
+const congressDecisions = computed(() => allDecisions.value.filter((d) => (d.source || 'congress') === 'congress'))
 const nWatchlist = computed(() => {
   const tickers = new Set(watchlistDecisions.value.map((d) => d.ticker))
   return tickers.size || '0'
@@ -148,6 +143,4 @@ function quickEdge(closed) {
   const wins = pnls.filter((p) => p > 0).length
   return { n: pnls.length, mean_pnl_pct: mean, win_rate: wins / pnls.length }
 }
-
-const ratingTheme = (r) => ({ BUY: 'green', SELL: 'red', HOLD: 'gray', REVIEW: 'blue' })[r] || 'gray'
 </script>

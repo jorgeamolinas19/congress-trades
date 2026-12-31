@@ -5,6 +5,7 @@ name: Daily update
 on:
   schedule:
     - cron: "30 11 * * *"   # 11:30 UTC = 7:30 am New York (6:30 in winter)
+    - cron: "30 21 * * 1-5" # after the close (4:30 or 5:30 pm New York): fresh closing option quotes
   workflow_dispatch: {}
 
 concurrency:
